@@ -32,6 +32,8 @@ namespace TU {
 enum GLOBAL_CONFIG_SETTING {
   GLOBAL_CONFIG_SETTING_DIV1,
   GLOBAL_CONFIG_SETTING_SLAVE_TR1,
+  GLOBAL_CONFIG_SETTING_BEAT_PPQN,
+  GLOBAL_CONFIG_SETTING_BEATS_PER_BAR,
   GLOBAL_CONFIG_SETTING_LAST
 };
 
@@ -45,6 +47,13 @@ public:
 
   bool TR1_master() const {
     return values_[GLOBAL_CONFIG_SETTING_SLAVE_TR1];
+  }
+
+  // beat counter (screensaver): clock pulses per beat, beats per bar
+  uint8_t beat_ppqn() const;
+
+  uint8_t beats_per_bar() const {
+    return values_[GLOBAL_CONFIG_SETTING_BEATS_PER_BAR];
   }
 
   void Apply();

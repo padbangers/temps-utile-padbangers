@@ -39,9 +39,19 @@ const char* const global_divisors_strings[] = {
   "-", "24PPQ", "48PPQ", "96PPQ"
 };
 
+static const uint8_t beat_ppqn_values[] = {
+  1, 2, 3, 4, 6, 8, 12, 16, 24, 48, 96
+};
+
+const char* const beat_ppqn_strings[] = {
+  "1", "2", "3", "4", "6", "8", "12", "16", "24", "48", "96"
+};
+
 SETTINGS_DECLARE(TU::GlobalConfig, TU::GLOBAL_CONFIG_SETTING_LAST) {
   { 0, 0, 3, "TR1 global div", global_divisors_strings, settings::STORAGE_TYPE_U4 },
   { 0, 0, 1, "TR1 master", TU::Strings::no_yes, settings::STORAGE_TYPE_U4 },
+  { 0, 0, 10, "beat: clocks/beat", beat_ppqn_strings, settings::STORAGE_TYPE_U4 },
+  { 4, 1, 16, "beat: beats/bar", NULL, settings::STORAGE_TYPE_U8 },
 };
 
 namespace TU {
@@ -51,6 +61,11 @@ GlobalConfig global_config;
 void GlobalConfig::Init()
 {
   InitDefaults();
+}
+
+uint8_t GlobalConfig::beat_ppqn() const
+{
+  return beat_ppqn_values[values_[GLOBAL_CONFIG_SETTING_BEAT_PPQN]];
 }
 
 void GlobalConfig::Apply()

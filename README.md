@@ -1,3 +1,131 @@
+# Temps Utile — Padbangers Edition 1.0
+
+A modified firmware for the [Temps Utile](https://github.com/mxmxmx/temps_utile-) 6x clock generator (Teensy 3.2).
+It adds a big bar/beat counter, an outputs overview, an LFO and an envelope on the DAC output (channel 4), and O_C-style full-screen editors.
+Everything the original firmware does is still there.
+
+**Download:** [`utile_temps_padbangers1.0.hex`](https://github.com/padbangers/temps-utile-padbangers/releases/latest) (see *Releases*)
+
+| Beat counter | Outputs |
+|---|---|
+| ![Beat counter](docs/images/screensaver.png) | ![Outputs](docs/images/outputs.png) |
+| **Envelope editor** | **LFO editor** |
+| ![Envelope editor](docs/images/envelope_editor.png) | ![LFO editor](docs/images/lfo_editor.png) |
+
+*These screenshots are pixel-accurate emulations: they are rendered with the firmware's own graphics code on a desktop (see [`tools/screensaver_preview`](tools/screensaver_preview)).*
+
+## What's new
+
+### Beat counter (screensaver page 1)
+- Large `bars:beats:quarters` display that fills the screen. The digits are monospaced in fixed fields, so the counter never jumps in width. The `1` has a flag and a foot, so it is as wide as every other digit.
+- It follows **channel 1's clock source** (TR1, TR2 or the internal clock) and **channel 1's reset** (`reset/mute` = RST1 or RST2). A reset that arrives up to 5 ms after the clock still counts as the downbeat.
+- The left button (sync) also resets the counter.
+- Set the resolution in the global **Conf** menu:
+  - `beat: clocks/beat` sets the clock pulses per beat (1–96 PPQN).
+  - `beat: beats/bar` sets the beats per bar (1–16).
+- The quarters field subdivides each beat into four. With fewer than 4 PPQN, it is interpolated from the measured beat length.
+
+### Outputs overview (screensaver page 2)
+Turn the **left encoder** while the screensaver is showing to switch between the counter and the outputs page. This does not wake the screen.
+
+The outputs page has one cell per channel, and each cell shows what that channel is doing:
+
+| Channel mode | Cell shows |
+|---|---|
+| clock / div / burst | a flashing gate circle |
+| euclidean | a ring of steps with the playhead |
+| trigger sequencer | a step grid with the current step |
+| LFSR | the shift-register bits |
+| random | a rolling die |
+| logic | the operator |
+| DAC: LFO, random, binary, Turing, logistic | a bipolar or unipolar level bar |
+| DAC: sequencer | a pitch lane |
+| DAC: envelope | the curve, with a dot that follows the output |
+
+### Tempo page
+- Press **UP** once to open the tempo page (the clock overview). It now also shows a small beat counter.
+- Press **UP** a second time to jump straight into the screensaver.
+
+### LFO (channel 4, DAC mode `LFO`)
+- Shapes:
+  - sine
+  - triangle
+  - ramp
+  - saw
+  - square
+  - S&H
+  - smooth random
+- **Free running:** 0.01 Hz to 50 Hz.
+- **Clocked:** phase-locked to the channel clock, with mult/div and reset.
+- Settings:
+  - phase
+  - level
+  - unipolar or bipolar
+  - offset
+- CV-modulatable:
+  - rate (or mult/div)
+  - shape
+  - phase
+  - level
+  - offset
+
+### Envelope (channel 4, DAC mode `ENV`)
+- **AD, AR and ADSR**, with exponential (analog-style) curves. Times run from 1 ms to 10 s.
+- **Gate source:**
+  - TR1 or TR2
+  - the outputs of channels 1, 2, 3, 5 or 6, so a channel's pattern can drive the envelope
+- CV-modulatable:
+  - attack
+  - decay
+  - sustain
+  - release
+  - level
+  - offset
+
+### Full-screen editors (O_C style)
+In the channel 4 menu, choose `edit envelope -->` or `edit LFO -->` and press the right encoder to open the editor.
+1. Turn the right encoder to move the cursor.
+2. Push it to start editing. The footer turns inverted.
+3. Turn it to change the value.
+4. Push again to go back to moving the cursor.
+
+Any other button closes the editor.
+
+The editor shows the live curve, with a dot that follows the output.
+
+## Notes
+- **Clock resolution:** if your clock runs at 96 PPQN, use **either** `beat: clocks/beat = 96` **or** `TR1 global div = 96PPQ` with `clocks/beat = 1`. Don't set both.
+- **Reset:** the counter only resets if channel 1's `reset/mute` is set to RST1 or RST2. The default is `-`.
+- **Presets:** the preset format has changed, so presets from the original firmware are not loaded. They start from the defaults. Your **calibration is kept**.
+- Save a preset to keep the Conf settings.
+- Only hardware revision `t_u_REV` (Teensy 3.2) is built.
+
+## Flashing
+1. Install the [Teensy Loader](https://www.pjrc.com/teensy/loader.html).
+2. Open `utile_temps_padbangers1.0.hex` in the Teensy Loader.
+3. Connect the Teensy by USB and press its program button.
+4. The splash screen should now show **padbangers 1.0**.
+
+⚠️ Do not power the module from USB and the Eurorack bus at the same time, unless the Teensy's VUSB/VIN trace is cut.
+
+## Building
+```sh
+cd soft/t_u_REV
+pio run            # output: .pio/build/teensy32/firmware.hex
+```
+
+## Credits
+This is a fork of the **Temps Utile** firmware by **Max Stadler ([mxmxmx](https://github.com/mxmxmx))** and **Patrick Dowling**. The original firmware is at [github.com/mxmxmx/temps_utile-](https://github.com/mxmxmx/temps_utile-). It shares a lot of its framework with [Ornament & Crime](https://github.com/mxmxmx/O_C).
+
+All credit for the module, the hardware and the original firmware goes to them. The Padbangers changes were made by [padbangers](https://github.com/padbangers).
+
+- **Firmware:** MIT license (see the source file headers).
+- **Hardware:** CC BY-NC-SA 4.0 (see [LICENSE.md](LICENSE.md)).
+
+---
+
+# Original README
+
 temps_utile-
 ============
 

@@ -30,6 +30,8 @@ void Ui::Init() {
   button_state_ = 0;
   button_ignore_mask_ = 0;
   screensaver_ = false;
+  screensaver_scroll_ = 0;
+  force_screensaver_ = false;
   encoder_right_.Init(TU_GPIO_ENC_PINMODE);
   encoder_left_.Init(TU_GPIO_ENC_PINMODE);
   event_queue_.Init();
@@ -73,8 +75,12 @@ void FASTRUN Ui::Poll() {
     PushEvent(UI::EVENT_ENCODER, CONTROL_ENCODER_R, increment, button_state);
 
   increment = encoder_left_.Read();
-  if (increment)
-    PushEvent(UI::EVENT_ENCODER, CONTROL_ENCODER_L, increment, button_state);
+  if (increment) {
+    if (screensaver_)
+      screensaver_scroll_ += increment; // flips screensaver pages instead of waking up
+    else
+      PushEvent(UI::EVENT_ENCODER, CONTROL_ENCODER_L, increment, button_state);
+  }
 
   button_state_ = button_state;
 }
@@ -105,9 +111,11 @@ UiMode Ui::DispatchEvents(const App *app) {
     MENU_REDRAW = 1;
   }
 
-  if (idle_time() > SCREENSAVER_TIMEOUT_MS) {
-    if (!screensaver_)
+  if (force_screensaver_ || idle_time() > SCREENSAVER_TIMEOUT_MS) {
+    if (!screensaver_) {
+      screensaver_scroll_ = 0;
       screensaver_ = true;
+    }
     return UI_MODE_SCREENSAVER;
   } else {
     return UI_MODE_MENU;

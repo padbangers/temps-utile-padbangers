@@ -31,7 +31,7 @@ enum CalibrationFlags {
 };
 
 struct CalibrationData {
-  static constexpr uint32_t FOURCC = FOURCC<'C', 'A', 'L', 1>::value;
+  static constexpr uint32_t FOURCC = ::FOURCC<'C', 'A', 'L', 1>::value;
 
   OUTPUTS::CalibrationData dac;
   ADC::CalibrationData adc;

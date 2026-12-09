@@ -262,6 +262,8 @@ void AppMenu::update_enabled_settings()
   GLOBAL_CONFIG_SETTING *settings = enabled_settings_;
   *settings++ = GLOBAL_CONFIG_SETTING_DIV1;
   *settings++ = GLOBAL_CONFIG_SETTING_SLAVE_TR1;
+  *settings++ = GLOBAL_CONFIG_SETTING_BEAT_PPQN;
+  *settings++ = GLOBAL_CONFIG_SETTING_BEATS_PER_BAR;
   num_enabled_settings_ = settings - enabled_settings_;
 }
 

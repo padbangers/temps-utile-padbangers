@@ -108,6 +108,18 @@ public:
     button_ignore_mask_ |= control;
   }
 
+  // show the screensaver now; any control wakes it as usual
+  inline void ForceScreensaver() {
+    force_screensaver_ = true;
+  }
+
+  // left encoder turns while the screensaver is up (they don't wake it)
+  inline int32_t consume_screensaver_scroll() {
+    int32_t scroll = screensaver_scroll_;
+    screensaver_scroll_ -= scroll;
+    return scroll;
+  }
+
 private:
 
   uint32_t ticks_;
@@ -116,7 +128,9 @@ private:
   uint32_t button_press_time_[4];
   uint16_t button_state_;
   uint16_t button_ignore_mask_;
-  bool screensaver_;
+  volatile bool screensaver_;
+  volatile int32_t screensaver_scroll_;
+  bool force_screensaver_;
 
   UI::Encoder<encR1, encR2> encoder_right_;
   UI::Encoder<encL1, encL2> encoder_left_;
@@ -142,6 +156,7 @@ private:
     }
     if (screensaver_) {
       screensaver_ = false;
+      force_screensaver_ = false;
       ignore = true;
     }
 

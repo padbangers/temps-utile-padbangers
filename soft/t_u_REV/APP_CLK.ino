@@ -35,6 +35,13 @@
 #include "util/util_trigger_delay.h"
 #include "TU_input_map.h"
 #include "TU_input_maps.h"
+#include "TU_beatcounter.h"
+#include "TU_outputs_display.h"
+#include "TU_envelope_editor.h"
+#include "TU_lfo_editor.h"
+#include "TU_ui.h"
+#include <string.h>
+#include "TU_global_config.h"
 #include <algorithm>
 
 namespace menu = TU::menu;
@@ -193,6 +200,17 @@ enum ChannelSetting {
   CHANNEL_SETTING_BURST_INITIAL,
   CHANNEL_SETTING_BURST_DAMP,
   CHANNEL_SETTING_BURST_TRIG_SOURCE_INT,
+  // LFO / envelope (DAC channel only)
+  CHANNEL_SETTING_LFO_SHAPE,
+  CHANNEL_SETTING_LFO_SYNC,
+  CHANNEL_SETTING_LFO_RATE,
+  CHANNEL_SETTING_LFO_POLARITY,
+  CHANNEL_SETTING_ENV_TYPE,
+  CHANNEL_SETTING_ENV_GATE,
+  CHANNEL_SETTING_ENV_ATTACK,
+  CHANNEL_SETTING_ENV_DECAY,
+  CHANNEL_SETTING_ENV_SUSTAIN,
+  CHANNEL_SETTING_ENV_RELEASE,
   // cv sources
   CHANNEL_SETTING_MULT_CV_SOURCE,
   CHANNEL_SETTING_PULSEWIDTH_CV_SOURCE,
@@ -223,6 +241,14 @@ enum ChannelSetting {
   CHANNEL_SETTING_BURST_DENSITY_CV_SOURCE,
   CHANNEL_SETTING_BURST_INITIAL_CV_SOURCE,
   CHANNEL_SETTING_BURST_DAMP_CV_SOURCE,
+  CHANNEL_SETTING_LFO_RATE_CV_SOURCE,
+  CHANNEL_SETTING_LFO_SHAPE_CV_SOURCE,
+  CHANNEL_SETTING_ENV_ATTACK_CV_SOURCE,
+  CHANNEL_SETTING_ENV_DECAY_CV_SOURCE,
+  CHANNEL_SETTING_ENV_SUSTAIN_CV_SOURCE,
+  CHANNEL_SETTING_ENV_RELEASE_CV_SOURCE,
+  CHANNEL_SETTING_ENV_EDITOR,
+  CHANNEL_SETTING_LFO_EDITOR,
   CHANNEL_SETTING_SEPARATOR,
   CHANNEL_SETTING_DUMMY_EMPTY,
   CHANNEL_SETTING_SCREENSAVER,
@@ -265,8 +291,82 @@ enum class DACMODE : int {
   TURING,
   LOGISTIC,
   SEQ_CV,
+  LFO,
+  ENV,
   LAST
 };
+
+enum LFO_SHAPES {
+  LFO_SINE,
+  LFO_TRIANGLE,
+  LFO_RAMP,
+  LFO_SAW,
+  LFO_SQUARE,
+  LFO_SAMPLE_HOLD,
+  LFO_SMOOTH_RANDOM,
+  LFO_SHAPE_LAST
+};
+
+enum LFO_SYNC_MODES {
+  LFO_FREE,
+  LFO_CLOCKED
+};
+
+enum ENV_TYPES {
+  ENV_AD,
+  ENV_AR,
+  ENV_ADSR,
+  ENV_TYPE_LAST
+};
+
+enum ENV_GATE_SOURCES {
+  ENV_GATE_TR1,
+  ENV_GATE_TR2,
+  ENV_GATE_CH1,
+  ENV_GATE_CH2,
+  ENV_GATE_CH3,
+  ENV_GATE_CH5,
+  ENV_GATE_CH6,
+  ENV_GATE_LAST
+};
+
+enum ENV_STATES {
+  ENV_IDLE,
+  ENV_ATTACK_STAGE,
+  ENV_DECAY_STAGE,   // AD: fall to zero; ADSR: fall to (and sit at) sustain
+  ENV_SUSTAIN_STAGE, // AR: hold full level while gate is high
+  ENV_RELEASE_STAGE
+};
+
+/* ---------- LFO / envelope lookup tables (filled once in CLOCKS_init) ---------- */
+
+static constexpr float kCoreRateHz = 1000000.0f / TU_CORE_TIMER_RATE; // ISR rate
+static constexpr int32_t kEnvOne = 1 << 30;                            // envelope full scale (Q30)
+static constexpr uint32_t kResetWindowTicks = 83;                      // ~5ms: reset this late still counts as "on the beat"
+
+static uint32_t lfo_increment_lut[256]; // phase increment per ISR tick; 0.01 Hz .. 50 Hz, exponential
+static uint32_t env_attack_lut[256];    // one-pole coefficients (Q31); 1 ms .. 10 s, exponential
+static uint32_t env_fall_lut[256];      // same, for decay / release
+static int16_t  lfo_sine_lut[257];
+
+static float env_time_ms(int index) {
+  return expf(index * (logf(10000.0f) / 255.0f)); // 1 ms * 10000^(i/255)
+}
+
+static void Modulation_InitTables() {
+  for (int i = 0; i < 256; ++i) {
+    float hz = 0.01f * expf(i * (logf(5000.0f) / 255.0f));
+    lfo_increment_lut[i] = static_cast<uint32_t>(hz / kCoreRateHz * 4294967296.0f);
+
+    // attack aims at 1.2 and stops at 1.0: takes ln(6) ~ 1.79 time constants
+    // decay/release aim 1% below target: ~ln(101) ~ 4.6 time constants
+    float ticks = env_time_ms(i) * 0.001f * kCoreRateHz;
+    env_attack_lut[i] = static_cast<uint32_t>((1.0f - expf(-1.79f / ticks)) * 2147483647.0f);
+    env_fall_lut[i]   = static_cast<uint32_t>((1.0f - expf(-4.6f / ticks)) * 2147483647.0f);
+  }
+  for (int i = 0; i < 257; ++i)
+    lfo_sine_lut[i] = static_cast<int16_t>(32767.0f * sinf(i * (6.2831853f / 256.0f)));
+}
 
 enum CV_SEQ_MODES {
   _FWD,
@@ -326,6 +426,11 @@ enum MENUPAGES {
 };
 
 uint64_t ext_frequency[CHANNEL_TRIGGER_LAST];
+TU::BeatCounter beat_counter;
+// rising edges per output, so short pulses still blink on screen
+static volatile uint8_t output_edges[NUM_CHANNELS];
+static bool output_was_high[NUM_CHANNELS];
+void CLOCKS_channel_activity();
 uint64_t int_frequency;
 uint64_t pending_int_frequency;
 
@@ -374,6 +479,37 @@ public:
 
   void set_reset_source(uint8_t src) {
     apply_value(CHANNEL_SETTING_RESET, src);
+  }
+
+  // LFO / envelope --
+  uint8_t lfo_shape() const { return values_[CHANNEL_SETTING_LFO_SHAPE]; }
+  uint8_t lfo_sync() const { return values_[CHANNEL_SETTING_LFO_SYNC]; }
+  uint8_t lfo_rate() const { return values_[CHANNEL_SETTING_LFO_RATE]; }
+  uint8_t lfo_unipolar() const { return values_[CHANNEL_SETTING_LFO_POLARITY]; }
+  uint8_t env_type() const { return values_[CHANNEL_SETTING_ENV_TYPE]; }
+  uint8_t env_gate() const { return values_[CHANNEL_SETTING_ENV_GATE]; }
+  uint8_t env_attack() const { return values_[CHANNEL_SETTING_ENV_ATTACK]; }
+  uint8_t env_decay() const { return values_[CHANNEL_SETTING_ENV_DECAY]; }
+  uint8_t env_sustain() const { return values_[CHANNEL_SETTING_ENV_SUSTAIN]; }
+  uint8_t env_release() const { return values_[CHANNEL_SETTING_ENV_RELEASE]; }
+
+  // parameter + mapped CV (0 = no CV), constrained to [min, max]
+  int32_t with_cv(int32_t value, ChannelSetting cv_setting, int shift, int32_t min, int32_t max) const {
+    int src = values_[cv_setting];
+    if (src) {
+      int32_t round = (1 << shift) >> 1;
+      value += (TU::ADC::value(static_cast<ADC_CHANNEL>(src - 1)) + round) >> shift;
+    }
+    CONSTRAIN(value, min, max);
+    return value;
+  }
+
+  DACMODE effective_dac_mode() const {
+    return static_cast<DACMODE>(with_cv(values_[CHANNEL_SETTING_DAC_MODE], CHANNEL_SETTING_DAC_MODE_CV_SOURCE, 9, 0, static_cast<int>(DACMODE::LAST) - 1));
+  }
+
+  bool is_modulation_mode() const {
+    return dac_mode() == DACMODE::LFO || dac_mode() == DACMODE::ENV;
   }
 
   uint8_t get_tap1() const {
@@ -884,6 +1020,12 @@ public:
     apply_value(CHANNEL_SETTING_BURST_DENSITY_CV_SOURCE, 0);
     apply_value(CHANNEL_SETTING_BURST_INITIAL_CV_SOURCE, 0);
     apply_value(CHANNEL_SETTING_BURST_DAMP_CV_SOURCE, 0);
+    apply_value(CHANNEL_SETTING_LFO_RATE_CV_SOURCE, 0);
+    apply_value(CHANNEL_SETTING_LFO_SHAPE_CV_SOURCE, 0);
+    apply_value(CHANNEL_SETTING_ENV_ATTACK_CV_SOURCE, 0);
+    apply_value(CHANNEL_SETTING_ENV_DECAY_CV_SOURCE, 0);
+    apply_value(CHANNEL_SETTING_ENV_SUSTAIN_CV_SOURCE, 0);
+    apply_value(CHANNEL_SETTING_ENV_RELEASE_CV_SOURCE, 0);
   }
 
   void sync() {
@@ -1023,6 +1165,25 @@ public:
     turing_machine_.set_shift_register(_seed);
     clock_display_.Init();
     Phase_.Init();
+
+    lfo_phase_ = 0;
+    lfo_pulse_cnt_ = 0;
+    lfo_wraps_ = 0;
+    lfo_sync_armed_ = true;
+    lfo_ticks_since_clock_ = 0xFFFFFFFF;
+    lfo_period_ = 0;
+    lfo_cycle_div_ = 1;
+    lfo_cycle_mul_ = 1;
+    lfo_clocked_inc_ = 0;
+    lfo_rnd_prev_ = lfo_rnd_next_ = 0;
+    mod_reset_prev_ = false;
+    env_stage_ = ENV_IDLE;
+    env_level_ = 0;
+    env_gate_prev_ = false;
+    disp_euclid_n_ = disp_euclid_k_ = disp_euclid_offset_ = 0;
+    disp_lfsr_ = 0;
+    disp_lfsr_length_ = LFSR_MIN;
+
     update_enabled_settings();
   }
 
@@ -1033,6 +1194,15 @@ public:
   /* main channel update below: */
 
   inline void Update(uint32_t triggers, uint8_t mute) {
+
+    // LFO and envelope run continuously, not per clock tick:
+    if (is_dac_channel() && get_mode() == CLOCKMODE::DAC) {
+      DACMODE _dac_mode = effective_dac_mode();
+      if (_dac_mode == DACMODE::LFO || _dac_mode == DACMODE::ENV) {
+        UpdateModulation(_dac_mode, triggers);
+        return;
+      }
+    }
 
     int16_t _clock_source, _reset_source, _phase;
     int8_t _multiplier;
@@ -1447,6 +1617,239 @@ public:
     TU::OUTPUTS::set(channel_, _output);
   } // end update
 
+  /* ---------- LFO / envelope (channel 4 in DAC mode) ---------- */
+
+  inline void UpdateModulation(DACMODE dac_mode, uint32_t triggers) {
+
+    // Q15: bipolar -32768..32767, unipolar 0..32767
+    int32_t _value = (dac_mode == DACMODE::LFO) ? process_lfo(triggers) : process_envelope();
+
+    int32_t _v_oct = TU::OUTPUTS::get_v_oct();
+    int32_t _range = with_cv(dac_range(), CHANNEL_SETTING_DAC_RANGE_CV_SOURCE, 4, 1, 255);
+    int32_t _amplitude = (_range * _v_oct * 4) / 255; // "DAC: range" 255 = 4 volts
+    int32_t _offset = with_cv(dac_offset(), CHANNEL_SETTING_DAC_OFFSET_CV_SOURCE, 9, -8, 8);
+
+    int32_t _out = _ZERO + ((_value * _amplitude) >> 15) + _offset * _v_oct;
+    CONSTRAIN(_out, 0, static_cast<int32_t>(TU::OUTPUTS::MAX_VALUE));
+
+    gpio_state_ = _out;
+    display_state_ = _ACTIVE;
+    TU::OUTPUTS::set(channel_, _out);
+  }
+
+  // rising edge at the channel's reset input (RST1/RST2):
+  inline bool modulation_reset_edge() {
+    uint8_t _source = get_reset_source();
+    bool _state = false;
+    if (_source == CHANNEL_TRIGGER_TR1)
+      _state = !digitalReadFast(TR1);
+    else if (_source == CHANNEL_TRIGGER_TR2)
+      _state = !digitalReadFast(TR2);
+    bool _edge = _state && !mod_reset_prev_;
+    mod_reset_prev_ = _state;
+    return _edge;
+  }
+
+  inline int32_t process_lfo(uint32_t triggers) {
+
+    bool _new_cycle = false;
+
+    if (lfo_sync() == LFO_FREE) {
+      uint32_t _before = lfo_phase_;
+      lfo_phase_ += lfo_increment_lut[with_cv(lfo_rate(), CHANNEL_SETTING_LFO_RATE_CV_SOURCE, 4, 0, 255)];
+      _new_cycle = lfo_phase_ < _before;
+      if (modulation_reset_edge()) {
+        lfo_phase_ = 0;
+        _new_cycle = true;
+      }
+    }
+    else {
+      // clocked: one cycle = clock period * division / multiplication
+      uint8_t _source = get_clock_source();
+      int32_t _multiplier = with_cv(get_multiplier(), CHANNEL_SETTING_MULT_CV_SOURCE, 7, 0, MULT_MAX);
+      uint32_t _div = _multiplier <= MULT_BY_ONE ? divisors_[_multiplier] : 1;
+      uint32_t _mul = _multiplier > MULT_BY_ONE ? multipliers_values_[_multiplier - MULT_BY_ONE] : 1;
+      uint32_t _period = (_source == CHANNEL_TRIGGER_NONE) ? 0 : static_cast<uint32_t>(ext_frequency[_source]);
+
+      if (_period != lfo_period_ || _div != lfo_cycle_div_ || _mul != lfo_cycle_mul_) {
+        lfo_period_ = _period;
+        lfo_cycle_div_ = _div;
+        lfo_cycle_mul_ = _mul;
+        if (_period && _period < 0xFFFFFFF) { // else: no clock seen yet
+          uint64_t _inc = (static_cast<uint64_t>(_mul) << 32) / (static_cast<uint64_t>(_period) * _div);
+          lfo_clocked_inc_ = _inc > 0x7FFFFFFF ? 0x7FFFFFFF : static_cast<uint32_t>(_inc);
+        }
+        else
+          lfo_clocked_inc_ = 0;
+      }
+
+      if (lfo_ticks_since_clock_ < 0xFFFFFFFF)
+        lfo_ticks_since_clock_++;
+
+      if (modulation_reset_edge()) {
+        if (lfo_ticks_since_clock_ <= kResetWindowTicks) {
+          // reset came just after a clock: that clock was the downbeat
+          lfo_phase_ = lfo_clocked_inc_ * lfo_ticks_since_clock_;
+          lfo_pulse_cnt_ = 0;
+          lfo_wraps_ = 0;
+        }
+        else {
+          // restart now, and lock to the next clock
+          lfo_phase_ = 0;
+          lfo_sync_armed_ = true;
+        }
+        _new_cycle = true;
+      }
+
+      bool _sync = false;
+      if (_source != CHANNEL_TRIGGER_NONE && (triggers & (1 << _source))) {
+        lfo_ticks_since_clock_ = 0;
+        if (lfo_sync_armed_ || _div <= 1 || ++lfo_pulse_cnt_ >= _div) {
+          lfo_sync_armed_ = false;
+          lfo_pulse_cnt_ = 0;
+          _sync = true;
+        }
+      }
+
+      if (_sync) {
+        lfo_phase_ = 0;
+        lfo_wraps_ = 0;
+        _new_cycle = true;
+      }
+      else {
+        uint32_t _next = lfo_phase_ + lfo_clocked_inc_;
+        if (_next < lfo_phase_) {
+          // cycle done; the last one in a clock period waits for the clock instead of running on
+          if (lfo_wraps_ + 1u < _mul) {
+            lfo_wraps_++;
+            lfo_phase_ = _next;
+            _new_cycle = true;
+          }
+          else
+            lfo_phase_ = 0xFFFFFFFF;
+        }
+        else
+          lfo_phase_ = _next;
+      }
+    }
+
+    if (_new_cycle) {
+      lfo_rnd_prev_ = lfo_rnd_next_;
+      lfo_rnd_next_ = static_cast<int32_t>(random(65536)) - 32768;
+    }
+
+    uint32_t _p = lfo_phase_ + static_cast<uint32_t>(with_cv(get_phase(), CHANNEL_SETTING_SWING_CV_SOURCE, 4, 0, PHASEOFFSET_MAX)) * 42949673u;
+    int32_t _s;
+
+    switch (with_cv(lfo_shape(), CHANNEL_SETTING_LFO_SHAPE_CV_SOURCE, 9, 0, LFO_SHAPE_LAST - 1)) {
+      case LFO_SINE: {
+        uint32_t _i = _p >> 24;
+        int32_t _frac = (_p >> 8) & 0xFFFF;
+        int32_t _a = lfo_sine_lut[_i];
+        _s = _a + (((lfo_sine_lut[_i + 1] - _a) * _frac) >> 16);
+      }
+        break;
+      case LFO_TRIANGLE: {
+        uint32_t _t = (_p < 0x80000000u) ? (_p << 1) : ~(_p << 1);
+        _s = static_cast<int32_t>(_t >> 16) - 32768;
+      }
+        break;
+      case LFO_RAMP:
+        _s = static_cast<int32_t>(_p >> 16) - 32768;
+        break;
+      case LFO_SAW:
+        _s = 32767 - static_cast<int32_t>(_p >> 16);
+        break;
+      case LFO_SQUARE:
+        _s = (_p < 0x80000000u) ? 32767 : -32768;
+        break;
+      case LFO_SAMPLE_HOLD:
+        _s = lfo_rnd_next_;
+        break;
+      default: { // smooth random: eased glide from the previous to the next random value
+        int64_t _t = lfo_phase_ >> 16;
+        int32_t _ease = static_cast<int32_t>((_t * _t * (3 * 65536 - 2 * _t)) >> 32);
+        _s = lfo_rnd_prev_ + static_cast<int32_t>((static_cast<int64_t>(lfo_rnd_next_ - lfo_rnd_prev_) * _ease) >> 16);
+      }
+        break;
+    }
+
+    if (lfo_unipolar())
+      _s = (_s + 32768) >> 1;
+    return _s;
+  }
+
+  inline bool envelope_gate() const {
+    switch (env_gate()) {
+      case ENV_GATE_TR1: return !digitalReadFast(TR1);
+      case ENV_GATE_TR2: return !digitalReadFast(TR2);
+      case ENV_GATE_CH1: return TU::OUTPUTS::value(CLOCK_CHANNEL_1) > 0;
+      case ENV_GATE_CH2: return TU::OUTPUTS::value(CLOCK_CHANNEL_2) > 0;
+      case ENV_GATE_CH3: return TU::OUTPUTS::value(CLOCK_CHANNEL_3) > 0;
+      case ENV_GATE_CH5: return TU::OUTPUTS::value(CLOCK_CHANNEL_5) > 0;
+      case ENV_GATE_CH6: return TU::OUTPUTS::value(CLOCK_CHANNEL_6) > 0;
+      default: return false;
+    }
+  }
+
+  // one-pole step towards target, k in Q31
+  inline int32_t envelope_step(int32_t target, uint32_t k) const {
+    return static_cast<int32_t>((static_cast<int64_t>(target - env_level_) * k) >> 31);
+  }
+
+  inline void envelope_fall_to_zero(uint32_t k) {
+    env_level_ += envelope_step(-kEnvOne / 100, k);
+    if (env_level_ <= 0) {
+      env_level_ = 0;
+      env_stage_ = ENV_IDLE;
+    }
+  }
+
+  inline int32_t process_envelope() {
+
+    bool _gate = envelope_gate();
+    uint8_t _type = env_type();
+
+    if (_gate && !env_gate_prev_)
+      env_stage_ = ENV_ATTACK_STAGE; // (re)trigger from the current level
+    else if (!_gate && env_gate_prev_ && _type != ENV_AD && env_stage_ != ENV_IDLE)
+      env_stage_ = ENV_RELEASE_STAGE;
+    env_gate_prev_ = _gate;
+
+    switch (env_stage_) {
+      case ENV_ATTACK_STAGE:
+        env_level_ += envelope_step(kEnvOne + kEnvOne / 5, env_attack_lut[with_cv(env_attack(), CHANNEL_SETTING_ENV_ATTACK_CV_SOURCE, 4, 0, 255)]);
+        if (env_level_ >= kEnvOne) {
+          env_level_ = kEnvOne;
+          env_stage_ = (_type == ENV_AR) ? ENV_SUSTAIN_STAGE : ENV_DECAY_STAGE;
+        }
+        break;
+      case ENV_DECAY_STAGE: {
+        uint32_t _k = env_fall_lut[with_cv(env_decay(), CHANNEL_SETTING_ENV_DECAY_CV_SOURCE, 4, 0, 255)];
+        if (_type == ENV_ADSR)
+          env_level_ += envelope_step((kEnvOne / 255) * with_cv(env_sustain(), CHANNEL_SETTING_ENV_SUSTAIN_CV_SOURCE, 4, 0, 255), _k);
+        else if (_type == ENV_AR)
+          env_stage_ = ENV_SUSTAIN_STAGE; // type changed while running
+        else
+          envelope_fall_to_zero(_k);
+      }
+        break;
+      case ENV_SUSTAIN_STAGE:
+        if (_type == ENV_AR)
+          env_level_ = kEnvOne;
+        else
+          env_stage_ = ENV_DECAY_STAGE; // type changed while running
+        break;
+      case ENV_RELEASE_STAGE:
+        envelope_fall_to_zero(env_fall_lut[with_cv(env_release(), CHANNEL_SETTING_ENV_RELEASE_CV_SOURCE, 4, 0, 255)]);
+        break;
+      default:
+        env_level_ = 0;
+        break;
+    }
+    return env_level_ >> 15; // Q30 -> Q15
+  }
+
   /* details re: trigger processing happens (mostly) here: */
   inline uint16_t process_clock_channel(CLOCKMODE mode) {
 
@@ -1505,6 +1908,8 @@ public:
 
         _shift_register = (_shift_register >> 1) | ((_myfirstbit ^ _tap1 ^ _tap2) << (_length - 1));
         turing_machine_.set_shift_register(_shift_register);
+        disp_lfsr_ = _shift_register;
+        disp_lfsr_length_ = _length;
       }
         break;
       case CLOCKMODE::RANDOM: {
@@ -1540,6 +1945,9 @@ public:
 
         CONSTRAIN(_k, 1, _n);
         CONSTRAIN(_offset, 0, _n);
+        disp_euclid_n_ = _n;
+        disp_euclid_k_ = _k;
+        disp_euclid_offset_ = _offset;
         // calculate output:
         clk_cnt_ = clk_cnt_ >= (uint8_t)_n ? 0x0 : clk_cnt_;
         _out = ((clk_cnt_ + _offset) * _k) % _n;
@@ -1898,6 +2306,10 @@ public:
             }
           }
             break;
+          case DACMODE::LFO:
+          case DACMODE::ENV:
+            _out = gpio_state_; // handled continuously in UpdateModulation()
+            break;
           default:
             break;
         }   // end DAC mode switch
@@ -2019,10 +2431,67 @@ public:
     return enabled_settings_[index];
   }
 
+  // menu lists for LFO / envelope (channel 4, DAC mode)
+  ChannelSetting *modulation_settings(ChannelSetting *settings) const {
+
+    bool lfo = dac_mode() == DACMODE::LFO;
+    bool cv_page = menu_page_ == CV_SOURCES;
+    uint8_t type = env_type();
+
+    *settings++ = CHANNEL_SETTING_MODE;
+    *settings++ = cv_page ? CHANNEL_SETTING_DAC_MODE_CV_SOURCE : CHANNEL_SETTING_DAC_MODE;
+
+    if (lfo) {
+      if (!cv_page) {
+        *settings++ = CHANNEL_SETTING_LFO_EDITOR;
+        *settings++ = CHANNEL_SETTING_LFO_SHAPE;
+        *settings++ = CHANNEL_SETTING_LFO_SYNC;
+      }
+      if (lfo_sync() == LFO_FREE)
+        *settings++ = cv_page ? CHANNEL_SETTING_LFO_RATE_CV_SOURCE : CHANNEL_SETTING_LFO_RATE;
+      else
+        *settings++ = cv_page ? CHANNEL_SETTING_MULT_CV_SOURCE : CHANNEL_SETTING_MULT;
+      if (cv_page)
+        *settings++ = CHANNEL_SETTING_LFO_SHAPE_CV_SOURCE;
+      *settings++ = cv_page ? CHANNEL_SETTING_SWING_CV_SOURCE : CHANNEL_SETTING_SWING;
+      *settings++ = cv_page ? CHANNEL_SETTING_DAC_RANGE_CV_SOURCE : CHANNEL_SETTING_DAC_RANGE;
+      if (!cv_page)
+        *settings++ = CHANNEL_SETTING_LFO_POLARITY;
+      *settings++ = cv_page ? CHANNEL_SETTING_DAC_OFFSET_CV_SOURCE : CHANNEL_SETTING_DAC_OFFSET;
+      if (!cv_page) {
+        if (lfo_sync() == LFO_CLOCKED)
+          *settings++ = CHANNEL_SETTING_CLOCK;
+        *settings++ = CHANNEL_SETTING_RESET;
+      }
+    }
+    else {
+      if (!cv_page) {
+        *settings++ = CHANNEL_SETTING_ENV_EDITOR;
+        *settings++ = CHANNEL_SETTING_ENV_TYPE;
+        *settings++ = CHANNEL_SETTING_ENV_GATE;
+      }
+      *settings++ = cv_page ? CHANNEL_SETTING_ENV_ATTACK_CV_SOURCE : CHANNEL_SETTING_ENV_ATTACK;
+      if (type != ENV_AR)
+        *settings++ = cv_page ? CHANNEL_SETTING_ENV_DECAY_CV_SOURCE : CHANNEL_SETTING_ENV_DECAY;
+      if (type == ENV_ADSR)
+        *settings++ = cv_page ? CHANNEL_SETTING_ENV_SUSTAIN_CV_SOURCE : CHANNEL_SETTING_ENV_SUSTAIN;
+      if (type != ENV_AD)
+        *settings++ = cv_page ? CHANNEL_SETTING_ENV_RELEASE_CV_SOURCE : CHANNEL_SETTING_ENV_RELEASE;
+      *settings++ = cv_page ? CHANNEL_SETTING_DAC_RANGE_CV_SOURCE : CHANNEL_SETTING_DAC_RANGE;
+      *settings++ = cv_page ? CHANNEL_SETTING_DAC_OFFSET_CV_SOURCE : CHANNEL_SETTING_DAC_OFFSET;
+    }
+    return settings;
+  }
+
   void update_enabled_settings() {
 
     ChannelSetting *settings = enabled_settings_;
     CLOCKMODE mode = !is_dac_channel() ? get_mode() : get_mode();
+
+    if (menu_page_ != TEMPO && is_dac_channel() && mode == CLOCKMODE::DAC && is_modulation_mode()) {
+      num_enabled_settings_ = modulation_settings(settings) - enabled_settings_;
+      return;
+    }
 
     if (menu_page_ != TEMPO)
       *settings++ = CHANNEL_SETTING_MODE;
@@ -2244,6 +2713,108 @@ public:
 
   void RenderScreensaver(weegfx::coord_t start_x) const;
 
+  // gate output currently high? (not meaningful for the DAC modes)
+  bool output_high() const {
+    if (is_dac_channel()) {
+      if (get_mode() == CLOCKMODE::DAC)
+        return false;
+      return TU::OUTPUTS::value(channel_) > static_cast<uint32_t>(_ZERO + (TU::OUTPUTS::get_v_oct() >> 1));
+    }
+    return TU::OUTPUTS::value(channel_) > 0;
+  }
+
+  // envelope as the engine sees it (incl. CV)
+  void FillEnvelopeView(TU::outputs_display::ChannelView &v) const {
+    using namespace TU::outputs_display;
+    static const uint8_t kStages[] = { STAGE_IDLE, STAGE_ATTACK, STAGE_DECAY, STAGE_SUSTAIN, STAGE_RELEASE };
+    v.kind = VIEW_ENV;
+    v.env_shape = env_type();
+    v.env_stage = kStages[env_stage_];
+    v.env_level = env_level_ >> 15;
+    v.attack = with_cv(env_attack(), CHANNEL_SETTING_ENV_ATTACK_CV_SOURCE, 4, 0, 255);
+    v.decay = with_cv(env_decay(), CHANNEL_SETTING_ENV_DECAY_CV_SOURCE, 4, 0, 255);
+    v.sustain = with_cv(env_sustain(), CHANNEL_SETTING_ENV_SUSTAIN_CV_SOURCE, 4, 0, 255);
+    v.release = with_cv(env_release(), CHANNEL_SETTING_ENV_RELEASE_CV_SOURCE, 4, 0, 255);
+  }
+
+  // LFO as the engine sees it (incl. CV), for the editor
+  void FillLfoView(TU::outputs_display::ChannelView &v) const {
+    v.kind = TU::outputs_display::VIEW_BAR;
+    v.unipolar = lfo_unipolar();
+    v.lfo_shape = with_cv(lfo_shape(), CHANNEL_SETTING_LFO_SHAPE_CV_SOURCE, 9, 0, LFO_SHAPE_LAST - 1);
+    v.lfo_phase = lfo_phase_;
+    v.lfo_phase_pct = with_cv(get_phase(), CHANNEL_SETTING_SWING_CV_SOURCE, 4, 0, PHASEOFFSET_MAX);
+    v.lfo_level = with_cv(dac_range(), CHANNEL_SETTING_DAC_RANGE_CV_SOURCE, 4, 1, 255);
+    v.lfo_offset = with_cv(dac_offset(), CHANNEL_SETTING_DAC_OFFSET_CV_SOURCE, 9, -8, 8);
+    int32_t full_scale = 4 * TU::OUTPUTS::get_v_oct();
+    int32_t value = ((static_cast<int32_t>(TU::OUTPUTS::value(channel_)) - _ZERO) * 32768) / full_scale;
+    CONSTRAIN(value, -32767, 32767);
+    v.value = value;
+  }
+
+  void FillView(TU::outputs_display::ChannelView &v, bool active, uint8_t die) {
+    using namespace TU::outputs_display;
+    memset(&v, 0, sizeof(v));
+    v.active = active;
+    v.die = die;
+
+    CLOCKMODE mode = get_mode();
+    if (is_dac_channel() && mode == CLOCKMODE::DAC) {
+      DACMODE dac = effective_dac_mode();
+      if (dac == DACMODE::ENV) {
+        FillEnvelopeView(v);
+      }
+      else if (dac == DACMODE::SEQ_CV) {
+        v.kind = VIEW_CV_SEQ;
+        v.length = get_cv_sequence_length();
+        v.step = clk_cnt_ < 16 ? clk_cnt_ : 0;
+        for (int i = 0; i < 16; ++i)
+          v.pitches[i] = get_pitch_at_step(i);
+      }
+      else {
+        // actual output voltage; full scale = 4 V
+        v.kind = VIEW_BAR;
+        v.unipolar = dac == DACMODE::LFO && lfo_unipolar();
+        int32_t full_scale = 4 * TU::OUTPUTS::get_v_oct();
+        int32_t value = ((static_cast<int32_t>(TU::OUTPUTS::value(channel_)) - _ZERO) * 32768) / full_scale;
+        CONSTRAIN(value, -32767, 32767);
+        v.value = value;
+      }
+      return;
+    }
+
+    switch (mode) {
+      case CLOCKMODE::EUCLID:
+        v.kind = VIEW_EUCLID;
+        v.length = disp_euclid_n_ ? disp_euclid_n_ : euclid_n();
+        v.hits = disp_euclid_n_ ? disp_euclid_k_ : euclid_k();
+        v.offset = disp_euclid_n_ ? disp_euclid_offset_ : euclid_offset();
+        v.step = clk_cnt_;
+        break;
+      case CLOCKMODE::SEQ:
+        v.kind = VIEW_SEQ;
+        v.mask = get_display_mask();
+        v.length = get_sequence_length(get_display_sequence());
+        v.step = clk_cnt_;
+        break;
+      case CLOCKMODE::LFSR:
+        v.kind = VIEW_LFSR;
+        v.mask = disp_lfsr_ & 0xFFFF;
+        v.length = disp_lfsr_length_ < 16 ? disp_lfsr_length_ : 16;
+        break;
+      case CLOCKMODE::RANDOM:
+        v.kind = VIEW_RANDOM;
+        break;
+      case CLOCKMODE::LOGIC:
+        v.kind = VIEW_LOGIC;
+        v.label = TU::Strings::operators[logic_type()];
+        break;
+      default:
+        v.kind = VIEW_GATE;
+        break;
+    }
+  }
+
   inline bool is_dac_channel() const {
     return channel_ == CLOCK_CHANNEL_4;
   }
@@ -2297,6 +2868,28 @@ private:
   int8_t prev_cv_playmode_;
   int16_t dac_overflow_;
 
+  // LFO / envelope state
+  uint32_t lfo_phase_;
+  uint32_t lfo_pulse_cnt_;
+  uint32_t lfo_wraps_;
+  bool lfo_sync_armed_;
+  uint32_t lfo_ticks_since_clock_;
+  uint32_t lfo_period_;
+  uint32_t lfo_cycle_div_;
+  uint32_t lfo_cycle_mul_;
+  uint32_t lfo_clocked_inc_;
+  int32_t lfo_rnd_prev_;
+  int32_t lfo_rnd_next_;
+  bool mod_reset_prev_;
+  uint8_t env_stage_;
+  int32_t env_level_;
+  bool env_gate_prev_;
+
+  // for the outputs screensaver
+  uint8_t disp_euclid_n_, disp_euclid_k_, disp_euclid_offset_;
+  uint32_t disp_lfsr_;
+  uint8_t disp_lfsr_length_;
+
   util::TuringShiftRegister turing_machine_;
   util::Arpeggiator arpeggiator_;
   util::LogisticMap logistic_map_;
@@ -2331,6 +2924,26 @@ const char* const cv_sources[5] = {
 
 const char* const arp_directions[4] = {
   "up", "down", "u/d", "rnd"
+};
+
+const char* const lfo_shape_names[LFO_SHAPE_LAST] = {
+  "sine", "tri", "ramp", "saw", "square", "S&H", "smooth"
+};
+
+const char* const lfo_sync_names[2] = {
+  "free", "clock"
+};
+
+const char* const lfo_polarity_names[2] = {
+  "bipolar", "unipolar"
+};
+
+const char* const env_type_names[ENV_TYPE_LAST] = {
+  "AD", "AR", "ADSR"
+};
+
+const char* const env_gate_names[ENV_GATE_LAST] = {
+  "TR1", "TR2", "ch1", "ch2", "ch3", "ch5", "ch6"
 };
 
 SETTINGS_DECLARE(Clock_channel, CHANNEL_SETTING_LAST) {
@@ -2396,6 +3009,16 @@ SETTINGS_DECLARE(Clock_channel, CHANNEL_SETTING_LAST) {
   { 20, 0, 40, "f (initial)", TU::Strings::initial_f, settings::STORAGE_TYPE_U8, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::BURST) },
   { 30, 0, 60, "damping", TU::Strings::damping, settings::STORAGE_TYPE_U8, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::BURST) },
   { CHANNEL_TRIGGER_TR1,  0, CHANNEL_TRIGGER_TR2, "burst src", channel_trigger_sources, settings::STORAGE_TYPE_U4 },
+  { LFO_SINE, 0, LFO_SHAPE_LAST - 1, "LFO shape", lfo_shape_names, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) },
+  { LFO_FREE, 0, 1, "LFO sync", lfo_sync_names, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) },
+  { 138, 0, 255, "LFO rate", NULL, settings::STORAGE_TYPE_U8, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) }, // ~1 Hz
+  { 0, 0, 1, "polarity", lfo_polarity_names, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) },
+  { ENV_ADSR, 0, ENV_TYPE_LAST - 1, "ENV type", env_type_names, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) },
+  { ENV_GATE_TR1, 0, ENV_GATE_LAST - 1, "ENV gate", env_gate_names, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) },
+  { 45, 0, 255, "attack", NULL, settings::STORAGE_TYPE_U8, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) },  // ~5 ms
+  { 147, 0, 255, "decay", NULL, settings::STORAGE_TYPE_U8, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) },  // ~200 ms
+  { 160, 0, 255, "sustain", NULL, settings::STORAGE_TYPE_U8, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) }, // ~63 %
+  { 158, 0, 255, "release", NULL, settings::STORAGE_TYPE_U8, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) }, // ~300 ms
   // cv sources
   { 0, 0, 4, "mult/div    ->", cv_sources, settings::STORAGE_TYPE_U4 },
   { 0, 0, 4, "pulsewidth  ->", cv_sources, settings::STORAGE_TYPE_U4 },
@@ -2426,6 +3049,14 @@ SETTINGS_DECLARE(Clock_channel, CHANNEL_SETTING_LAST) {
   { 0, 0, 4, "density     ->", cv_sources, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::BURST) },
   { 0, 0, 4, "f (initial) ->", cv_sources, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::BURST) },
   { 0, 0, 4, "damping     ->", cv_sources, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::BURST) },
+  { 0, 0, 4, "LFO rate    ->", cv_sources, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) },
+  { 0, 0, 4, "LFO shape   ->", cv_sources, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) },
+  { 0, 0, 4, "attack      ->", cv_sources, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) },
+  { 0, 0, 4, "decay       ->", cv_sources, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) },
+  { 0, 0, 4, "sustain     ->", cv_sources, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) },
+  { 0, 0, 4, "release     ->", cv_sources, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) },
+  { 0, 0, 0, "edit envelope    -->", NULL, settings::STORAGE_TYPE_NOP }, // opens the envelope editor
+  { 0, 0, 0, "edit LFO         -->", NULL, settings::STORAGE_TYPE_NOP }, // opens the LFO editor
   { 0, 0, 0, "---------------------", NULL, settings::STORAGE_TYPE_NOP }, // SEPARATOR
   { 0, 0, 0, "  ", NULL, settings::STORAGE_TYPE_NOP }, // DUMMY empty
   { 0, 0, 0, "  ", NULL, settings::STORAGE_TYPE_NOP }  // screensaver
@@ -2455,13 +3086,90 @@ public:
   TU::PatternEditor<Clock_channel> pattern_editor;
 };
 
+// LFO / envelope editors (channel 4): cursor over the graph, push right encoder to edit
+struct ModEditorState {
+  bool active;
+  bool editing;
+  bool lfo;      // which editor
+  int env_item;  // cursor positions, kept per editor
+  int lfo_item;
+};
+
+ModEditorState mod_editor = { false, false, false, TU::envelope_editor::ITEM_ATTACK, TU::lfo_editor::ITEM_SHAPE };
+
+// (int, not ChannelSetting: the .ino prototype generator puts prototypes above the enum)
+static int mod_editor_setting() {
+  static const ChannelSetting kEnvSettings[TU::envelope_editor::ITEM_LAST] = {
+    CHANNEL_SETTING_ENV_TYPE, CHANNEL_SETTING_ENV_ATTACK, CHANNEL_SETTING_ENV_DECAY,
+    CHANNEL_SETTING_ENV_SUSTAIN, CHANNEL_SETTING_ENV_RELEASE, CHANNEL_SETTING_ENV_GATE
+  };
+  static const ChannelSetting kLfoSettings[TU::lfo_editor::ITEM_LAST] = {
+    CHANNEL_SETTING_LFO_SHAPE, CHANNEL_SETTING_LFO_SYNC, CHANNEL_SETTING_LFO_RATE, CHANNEL_SETTING_MULT,
+    CHANNEL_SETTING_SWING, CHANNEL_SETTING_DAC_RANGE, CHANNEL_SETTING_LFO_POLARITY, CHANNEL_SETTING_DAC_OFFSET,
+    CHANNEL_SETTING_CLOCK, CHANNEL_SETTING_RESET
+  };
+  return mod_editor.lfo ? kLfoSettings[mod_editor.lfo_item] : kEnvSettings[mod_editor.env_item];
+}
+
 ClocksState clocks_state;
 Clock_channel clock_channel[NUM_CHANNELS];
+
+/* ---------- LFO / envelope editors: controls ---------- */
+
+static void mod_editor_open(bool lfo) {
+  Clock_channel &channel = clock_channel[CLOCK_CHANNEL_4];
+  mod_editor.active = true;
+  mod_editor.editing = false;
+  mod_editor.lfo = lfo;
+  if (!TU::envelope_editor::ItemAvailable(mod_editor.env_item, channel.env_type()))
+    mod_editor.env_item = TU::envelope_editor::ITEM_ATTACK;
+  if (!TU::lfo_editor::ItemAvailable(mod_editor.lfo_item, channel.lfo_sync() == LFO_CLOCKED))
+    mod_editor.lfo_item = TU::lfo_editor::ITEM_SHAPE;
+}
+
+static void mod_editor_close() {
+  mod_editor.active = false;
+  mod_editor.editing = false;
+}
+
+static void mod_editor_button(const UI::Event &event) {
+  if (UI::EVENT_BUTTON_PRESS != event.type)
+    return;
+  if (TU::CONTROL_BUTTON_R == event.control)
+    mod_editor.editing = !mod_editor.editing; // push right encoder: select <-> edit
+  else
+    mod_editor_close(); // left encoder push, up, down: back to the menu
+}
+
+static void mod_editor_encoder(const UI::Event &event) {
+  Clock_channel &channel = clock_channel[CLOCK_CHANNEL_4];
+
+  if (TU::CONTROL_ENCODER_R == event.control && mod_editor.editing) {
+    ChannelSetting setting = static_cast<ChannelSetting>(mod_editor_setting());
+    if (channel.change_value(setting, event.value) &&
+        (setting == CHANNEL_SETTING_ENV_TYPE || setting == CHANNEL_SETTING_LFO_SYNC)) {
+      // menu list depends on these
+      channel.update_enabled_settings();
+      clocks_state.cursor.AdjustEnd(channel.num_enabled_settings() - 1);
+    }
+  }
+  else {
+    // right encoder (not editing) or left encoder: move the cursor
+    if (TU::CONTROL_ENCODER_L == event.control)
+      mod_editor.editing = false;
+    if (mod_editor.lfo)
+      mod_editor.lfo_item = TU::lfo_editor::MoveCursor(mod_editor.lfo_item, event.value, channel.lfo_sync() == LFO_CLOCKED);
+    else
+      mod_editor.env_item = TU::envelope_editor::MoveCursor(mod_editor.env_item, event.value, channel.env_type());
+  }
+}
 
 void CLOCKS_init() {
 
   TU::Patterns::Init();
   TU::Patterns::Fill();
+  Modulation_InitTables();
+  beat_counter.Init();
 
   ext_frequency[CHANNEL_TRIGGER_TR1]  = 0xFFFFFFFF;
   ext_frequency[CHANNEL_TRIGGER_TR2]  = 0xFFFFFFFF;
@@ -2532,6 +3240,7 @@ void CLOCKS_handleAppEvent(TU::AppEvent event) {
     {
       clocks_state.cursor.set_editing(false);
       clocks_state.pattern_editor.Close();
+      mod_editor_close();
       for (int i = 0; i < NUM_CHANNELS; ++i) {
         clock_channel[i].sync();
         clock_channel[i].set_page(PARAMETERS);
@@ -2566,6 +3275,7 @@ void CLOCKS_isr() {
   ticks_internal++; // internal clock ticks
 
   uint32_t triggers = TU::DigitalInputs::clocked();
+  const uint32_t raw_triggers = triggers; // before global TR1 division
 
   // TR1:
   if (triggers & (1 << CHANNEL_TRIGGER_TR1))  {
@@ -2663,6 +3373,18 @@ void CLOCKS_isr() {
     }
   }
 
+  // beat counter: follows channel 1's clock and reset settings
+  {
+    const Clock_channel &master = clock_channel[CLOCK_CHANNEL_1];
+    uint8_t clock_source = master.get_clock_source();
+    uint8_t reset_source = master.get_reset_source();
+    bool pulse = clock_source != CHANNEL_TRIGGER_NONE && (triggers & (1 << clock_source));
+    bool reset = reset_source <= CHANNEL_TRIGGER_TR2 && (raw_triggers & (1 << reset_source));
+    // the internal clock ticks once per beat
+    uint8_t ppqn = clock_source == CHANNEL_TRIGGER_INTERNAL ? 1 : TU::global_config.beat_ppqn();
+    beat_counter.Tick(reset, pulse, ppqn, TU::global_config.beats_per_bar());
+  }
+
   // update channels:
   clock_channel[CLOCK_CHANNEL_1].Update(triggers, mute);
   clock_channel[CLOCK_CHANNEL_2].Update(triggers, mute);
@@ -2678,9 +3400,21 @@ void CLOCKS_isr() {
   clock_channel[3].logic(CLOCK_CHANNEL_4);
   clock_channel[4].logic(CLOCK_CHANNEL_5);
   clock_channel[5].logic(CLOCK_CHANNEL_6);
+
+  for (int i = 0; i < NUM_CHANNELS; ++i) {
+    bool high = clock_channel[i].output_high();
+    if (high && !output_was_high[i])
+      ++output_edges[i];
+    output_was_high[i] = high;
+  }
 }
 
 void CLOCKS_handleButtonEvent(const UI::Event &event) {
+
+  if (mod_editor.active) {
+    mod_editor_button(event);
+    return;
+  }
 
   if (UI::EVENT_BUTTON_LONG_PRESS == event.type) {
     switch (event.control) {
@@ -2723,6 +3457,11 @@ void CLOCKS_handleButtonEvent(const UI::Event &event) {
 }
 
 void CLOCKS_handleEncoderEvent(const UI::Event &event) {
+
+  if (mod_editor.active) {
+    mod_editor_encoder(event);
+    return;
+  }
 
   if (clocks_state.pattern_editor.active()) {
     clocks_state.pattern_editor.HandleEncoderEvent(event);
@@ -2816,6 +3555,8 @@ void CLOCKS_handleEncoderEvent(const UI::Event &event) {
             break;
           case CHANNEL_SETTING_MODE:
           case CHANNEL_SETTING_DAC_MODE:
+          case CHANNEL_SETTING_LFO_SYNC:
+          case CHANNEL_SETTING_ENV_TYPE:
             selected.update_enabled_settings();
             clocks_state.cursor.AdjustEnd(selected.num_enabled_settings() - 1);
             break;
@@ -2901,6 +3642,8 @@ void CLOCKS_upButton() {
         if (selected.enabled_setting_at(clocks_state.cursor_pos()) == CHANNEL_SETTING_SEQ_MASK_CV_SOURCE)
           clocks_state.cursor.set_editing(false); 
         selected.set_page(PARAMETERS);
+        // pressing UP again on the tempo page starts the screensaver (beat counter)
+        TU::ui.ForceScreensaver();
       }
         break;
       default:
@@ -2978,6 +3721,12 @@ void CLOCKS_rightButton() {
       clocks_state.pattern_editor.Edit(&selected, pattern, PITCH);
     }
      break;
+    case CHANNEL_SETTING_ENV_EDITOR:
+      mod_editor_open(false);
+      break;
+    case CHANNEL_SETTING_LFO_EDITOR:
+      mod_editor_open(true);
+      break;
     case CHANNEL_SETTING_SEPARATOR:
     case CHANNEL_SETTING_DUMMY_EMPTY:
       break;
@@ -2992,6 +3741,7 @@ void CLOCKS_leftButton() {
   // sync:
   for (int i = 0; i < NUM_CHANNELS; ++i)
     clock_channel[i].sync();
+  beat_counter.RequestReset();
 }
 
 void CLOCKS_leftButtonLong() {
@@ -3060,6 +3810,93 @@ void CLOCKS_downButtonLong() {
   }
 }
 
+// LFO rate in Hz, envelope times in ms/s, sustain in %
+static void format_modulation_value(char *str, size_t size, int setting, int value) {
+  if (setting == CHANNEL_SETTING_LFO_RATE) {
+    uint32_t mhz = static_cast<uint32_t>((static_cast<uint64_t>(lfo_increment_lut[value]) * static_cast<uint64_t>(kCoreRateHz * 1000.0f)) >> 32);
+    if (mhz < 10000)
+      snprintf(str, size, "%lu.%02luHz", (unsigned long)(mhz / 1000), (unsigned long)((mhz % 1000) / 10));
+    else
+      snprintf(str, size, "%lu.%luHz", (unsigned long)(mhz / 1000), (unsigned long)((mhz % 1000) / 100));
+  }
+  else if (setting == CHANNEL_SETTING_ENV_SUSTAIN) {
+    snprintf(str, size, "%d%%", (value * 100 + 127) / 255);
+  }
+  else {
+    uint32_t ms = static_cast<uint32_t>(env_time_ms(value) + 0.5f);
+    if (ms < 1000)
+      snprintf(str, size, "%lums", (unsigned long)ms);
+    else if (ms < 10000)
+      snprintf(str, size, "%lu.%02lus", (unsigned long)(ms / 1000), (unsigned long)((ms % 1000) / 10));
+    else
+      snprintf(str, size, "%lu.%lus", (unsigned long)(ms / 1000), (unsigned long)((ms % 1000) / 100));
+  }
+}
+
+static void CLOCKS_draw_mod_editor() {
+  Clock_channel &channel = clock_channel[CLOCK_CHANNEL_4];
+  const ChannelSetting setting = static_cast<ChannelSetting>(mod_editor_setting());
+  const int value = channel.get_value(setting);
+
+  TU::outputs_display::ChannelView view;
+  memset(&view, 0, sizeof(view));
+  char value_str[12];
+
+  if (!mod_editor.lfo) {
+    static const char *const kItemNames[TU::envelope_editor::ITEM_LAST] = {
+      "type", "attack", "decay", "sustain", "release", "gate"
+    };
+    const int item = mod_editor.env_item;
+    if (item == TU::envelope_editor::ITEM_TYPE)
+      snprintf(value_str, sizeof(value_str), "%s", env_type_names[value]);
+    else if (item == TU::envelope_editor::ITEM_GATE)
+      snprintf(value_str, sizeof(value_str), "%s", env_gate_names[value]);
+    else
+      format_modulation_value(value_str, sizeof(value_str), setting, value);
+
+    channel.FillEnvelopeView(view);
+    TU::envelope_editor::Texts texts = {
+      env_type_names[channel.env_type()], env_gate_names[channel.env_gate()], kItemNames[item], value_str
+    };
+    TU::envelope_editor::Draw(graphics, view, item, mod_editor.editing, texts);
+    return;
+  }
+
+  static const char *const kItemNames[TU::lfo_editor::ITEM_LAST] = {
+    "shape", "sync", "rate", "mult/div", "phase", "level", "polarity", "offset", "clock", "reset"
+  };
+  const int item = mod_editor.lfo_item;
+  switch (item) {
+    case TU::lfo_editor::ITEM_SHAPE: snprintf(value_str, sizeof(value_str), "%s", lfo_shape_names[value]); break;
+    case TU::lfo_editor::ITEM_SYNC: snprintf(value_str, sizeof(value_str), "%s", lfo_sync_names[value]); break;
+    case TU::lfo_editor::ITEM_RATE: format_modulation_value(value_str, sizeof(value_str), setting, value); break;
+    case TU::lfo_editor::ITEM_DIV: snprintf(value_str, sizeof(value_str), "%s", multipliers[value]); break;
+    case TU::lfo_editor::ITEM_PHASE: snprintf(value_str, sizeof(value_str), "%d%%", value); break;
+    case TU::lfo_editor::ITEM_LEVEL: {
+      int centivolts = (value * 400 + 127) / 255; // 255 = 4 V
+      snprintf(value_str, sizeof(value_str), "%d.%02dV", centivolts / 100, centivolts % 100);
+    }
+      break;
+    case TU::lfo_editor::ITEM_POLARITY: snprintf(value_str, sizeof(value_str), "%s", lfo_polarity_names[value]); break;
+    case TU::lfo_editor::ITEM_OFFSET: snprintf(value_str, sizeof(value_str), "%+dV", value); break;
+    case TU::lfo_editor::ITEM_CLOCK: snprintf(value_str, sizeof(value_str), "%s", channel_trigger_sources[value]); break;
+    default: snprintf(value_str, sizeof(value_str), "%s", reset_trigger_sources[value]); break;
+  }
+
+  const bool clocked = channel.lfo_sync() == LFO_CLOCKED;
+  char sync_str[16];
+  if (clocked)
+    snprintf(sync_str, sizeof(sync_str), "clock %s", channel_trigger_sources[channel.get_clock_source()]);
+  else
+    snprintf(sync_str, sizeof(sync_str), "free");
+
+  channel.FillLfoView(view);
+  TU::lfo_editor::Texts texts = {
+    lfo_shape_names[channel.lfo_shape()], sync_str, kItemNames[item], value_str
+  };
+  TU::lfo_editor::Draw(graphics, view, item, mod_editor.editing, clocked, texts);
+}
+
 void CLOCKS_menu() {
 
   menu::SixTitleBar::Draw();
@@ -3116,10 +3953,17 @@ void CLOCKS_menu() {
         break;
       case CHANNEL_SETTING_SEPARATOR:
       case CHANNEL_SETTING_DUMMY_EMPTY:
+      case CHANNEL_SETTING_ENV_EDITOR:
+      case CHANNEL_SETTING_LFO_EDITOR:
         list_item.DrawNoValue<false>(value, attr);
         break;
-      case CHANNEL_SETTING_SCREENSAVER:
-        CLOCKS_screensaver();
+      case CHANNEL_SETTING_SCREENSAVER: {
+        CLOCKS_channel_activity();
+        char counter[16];
+        snprintf(counter, sizeof(counter), "%u:%u:%u", beat_counter.bar(), beat_counter.beat(), beat_counter.sub());
+        graphics.setPrintPos(64 - (int)strlen(counter) * 3, 53);
+        graphics.print(counter);
+      }
         break;
       case CHANNEL_SETTING_INTERNAL_CLK:
         pending_int_frequency = value;
@@ -3129,6 +3973,16 @@ void CLOCKS_menu() {
       case CHANNEL_SETTING_EUCLID_K:
       case CHANNEL_SETTING_EUCLID_OFFSET:
         list_item.DrawValueMax(value, attr, channel.euclid_n());
+      break;
+      case CHANNEL_SETTING_LFO_RATE:
+      case CHANNEL_SETTING_ENV_ATTACK:
+      case CHANNEL_SETTING_ENV_DECAY:
+      case CHANNEL_SETTING_ENV_RELEASE:
+      case CHANNEL_SETTING_ENV_SUSTAIN: {
+        char str[12];
+        format_modulation_value(str, sizeof(str), setting, value);
+        list_item.DrawDefault(str, value, attr);
+      }
       break;
       case CHANNEL_SETTING_LFSR_TAP1:
       case CHANNEL_SETTING_LFSR_TAP2:
@@ -3142,6 +3996,9 @@ void CLOCKS_menu() {
 
   if (clocks_state.pattern_editor.active())
     clocks_state.pattern_editor.Draw();
+
+  if (mod_editor.active)
+    CLOCKS_draw_mod_editor();
 }
 
 void Clock_channel::RenderScreensaver(weegfx::coord_t start_x) const {
@@ -3177,7 +4034,45 @@ void Clock_channel::RenderScreensaver(weegfx::coord_t start_x) const {
     graphics.drawRect(start_x + 3, 39, 4, 4);
 }
 
+// outputs page: one cell per channel
+static void CLOCKS_outputs_screen() {
+  static const uint32_t kFlashMs = 80;
+  static uint8_t seen_edges[NUM_CHANNELS];
+  static uint32_t flash_until[NUM_CHANNELS];
+  static uint8_t die[NUM_CHANNELS] = { 1, 2, 3, 4, 5, 6 };
+  static uint32_t die_seed = 0x12345678;
+
+  uint32_t now = millis();
+  TU::outputs_display::ChannelView views[NUM_CHANNELS];
+
+  for (int i = 0; i < NUM_CHANNELS; ++i) {
+    uint8_t edges = output_edges[i];
+    if (edges != seen_edges[i]) {
+      seen_edges[i] = edges;
+      flash_until[i] = now + kFlashMs;
+      die_seed = die_seed * 1664525u + 1013904223u;
+      die[i] = 1 + ((die_seed >> 16) % 6);
+    }
+    bool active = clock_channel[i].output_high() || static_cast<int32_t>(flash_until[i] - now) > 0;
+    clock_channel[i].FillView(views[i], active, die[i]);
+  }
+  TU::outputs_display::Draw(graphics, views);
+}
+
+// screensaver: page 0 = beat counter, page 1 = outputs; the left encoder flips pages
 void CLOCKS_screensaver() {
+  static int page = 0;
+  page += TU::ui.consume_screensaver_scroll();
+  CONSTRAIN(page, 0, 1);
+
+  if (page)
+    CLOCKS_outputs_screen();
+  else
+    TU::beatcounter_display::Draw(graphics, beat_counter.bar(), beat_counter.beat(), beat_counter.sub(), TU::global_config.beats_per_bar());
+}
+
+// six squares showing channel activity (tempo page)
+void CLOCKS_channel_activity() {
   clock_channel[0].RenderScreensaver(4);
   clock_channel[1].RenderScreensaver(26);
   clock_channel[2].RenderScreensaver(48);

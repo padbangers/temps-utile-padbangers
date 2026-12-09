@@ -1,0 +1,216 @@
+#ifndef TU_BEATCOUNTER_H_
+#define TU_BEATCOUNTER_H_
+
+// Bars:beats:quarters counter shown by the screensaver.
+// Kept free of hardware dependencies, so the drawing code can also be
+// compiled on a desktop machine to preview the screen.
+
+#include <stdint.h>
+
+namespace TU {
+
+class BeatCounter {
+public:
+  static constexpr uint16_t kMaxBars = 9999;
+  static constexpr uint8_t kSubdivisions = 4; // "quarters" of a beat (16ths in 4/4)
+  // a reset arriving this many core ticks (~5 ms) after a clock still counts as "on that clock"
+  static constexpr uint16_t kResetWindowTicks = 83;
+
+  void Init() {
+    beat_period_ = 0;
+    Arm();
+    manual_reset_ = false;
+  }
+
+  // next clock pulse will be 1:1:1
+  void Arm() {
+    bar_ = 1;
+    beat_ = 1;
+    sub_ = 1;
+    pulse_ = 0;
+    armed_ = true;
+    ticks_since_pulse_ = 0xFFFF;
+    ticks_since_beat_ = 0;
+  }
+
+  // safe to call from the UI; applied in the next Tick()
+  void RequestReset() {
+    manual_reset_ = true;
+  }
+
+  // once per core ISR tick
+  void Tick(bool reset, bool pulse, uint8_t pulses_per_beat, uint8_t beats_per_bar) {
+
+    if (ticks_since_pulse_ < 0xFFFF)
+      ++ticks_since_pulse_;
+    if (ticks_since_beat_ < 0xFFFFFFFF)
+      ++ticks_since_beat_;
+
+    if (manual_reset_) {
+      manual_reset_ = false;
+      Arm();
+    }
+
+    if (reset) {
+      if (!armed_ && ticks_since_pulse_ <= kResetWindowTicks) {
+        // reset was a bit late: the clock we just counted is the downbeat
+        bar_ = 1;
+        beat_ = 1;
+        pulse_ = 0;
+        ticks_since_beat_ = ticks_since_pulse_;
+      } else {
+        Arm();
+      }
+    }
+
+    if (pulse) {
+      ticks_since_pulse_ = 0;
+      if (armed_) {
+        armed_ = false;
+        bar_ = 1;
+        beat_ = 1;
+        pulse_ = 0;
+        ticks_since_beat_ = 0;
+      } else if (++pulse_ >= pulses_per_beat) {
+        pulse_ = 0;
+        beat_period_ = ticks_since_beat_; // tempo, for subdividing slow clocks
+        ticks_since_beat_ = 0;
+        if (++beat_ > beats_per_bar) {
+          beat_ = 1;
+          if (++bar_ > kMaxBars)
+            bar_ = 1;
+        }
+      }
+    }
+
+    // subdivision: from the clock pulses if they divide evenly, else from the measured beat length
+    uint32_t sub = 0;
+    if (armed_)
+      sub = 0;
+    else if (!(pulses_per_beat % kSubdivisions))
+      sub = (pulse_ * kSubdivisions) / pulses_per_beat;
+    else if (beat_period_)
+      sub = (static_cast<uint64_t>(ticks_since_beat_) * kSubdivisions) / beat_period_;
+    if (sub > kSubdivisions - 1)
+      sub = kSubdivisions - 1; // clock stopped or slowing down: wait on the last quarter
+    sub_ = sub + 1;
+  }
+
+  uint16_t bar() const { return bar_; }
+  uint8_t beat() const { return beat_; }
+  uint8_t sub() const { return sub_; }
+
+private:
+  volatile uint16_t bar_;
+  volatile uint8_t beat_;
+  volatile uint8_t sub_;
+  uint8_t pulse_;
+  bool armed_;
+  uint16_t ticks_since_pulse_;
+  uint32_t ticks_since_beat_;
+  uint32_t beat_period_;
+  volatile bool manual_reset_;
+};
+
+namespace beatcounter_display {
+
+static constexpr int kWidth = 128;
+static constexpr int kHeight = 64;
+static constexpr int kMaxDigitHeight = 60;
+
+//                                     0     1     2     3     4     5     6     7     8     9
+static const uint8_t kSegments[10] = { 0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F };
+
+template <typename Graphics>
+void DrawDigit(Graphics &gfx, int x, int y, int w, int h, int t, uint8_t digit) {
+  const uint8_t s = kSegments[digit % 10];
+  const int upper = (h + t) / 2;   // height of the upper vertical segments
+  const int mid = (h - t) / 2;     // y of the middle bar
+  if (s & 0x01) gfx.drawRect(x, y, w, t);                     // a: top
+  if (s & 0x02) gfx.drawRect(x + w - t, y, t, upper);         // b: upper right
+  if (s & 0x04) gfx.drawRect(x + w - t, y + mid, t, h - mid); // c: lower right
+  if (s & 0x08) gfx.drawRect(x, y + h - t, w, t);             // d: bottom
+  if (s & 0x10) gfx.drawRect(x, y + mid, t, h - mid);         // e: lower left
+  if (s & 0x20) gfx.drawRect(x, y, t, upper);                 // f: upper left
+  if (s & 0x40) gfx.drawRect(x, y + mid, w, t);               // g: middle
+}
+
+static inline int CountDigits(unsigned v) {
+  int n = 1;
+  while (v >= 10) { v /= 10; ++n; }
+  return n;
+}
+
+// all digits share one cell width ("monospaced"); '1' gets a flag and a foot
+// so it is as wide as the others
+template <typename Graphics>
+void DrawCell(Graphics &gfx, int x, int y, int w, int h, int t, unsigned digit) {
+  if (digit == 1) {
+    const int stem_x = x + (w - t) / 2;
+    gfx.drawRect(stem_x, y, t, h);                 // stem
+    gfx.drawRect(x + w / 6, y, stem_x - x - w / 6, t); // flag, top left
+    gfx.drawRect(x, y + h - t, w, t);              // foot, full width
+  } else {
+    DrawDigit(gfx, x, y, w, h, t, digit);
+  }
+}
+
+// value right-aligned in a field of `cells` digit cells; returns x after the field
+template <typename Graphics>
+int DrawField(Graphics &gfx, int x, int y, int w, int h, int t, int gap, unsigned value, int cells) {
+  const int digits = CountDigits(value);
+  unsigned div = 1;
+  for (int i = 1; i < digits; ++i) div *= 10;
+  for (int c = 0; c < cells; ++c) {
+    if (c >= cells - digits) {
+      DrawCell(gfx, x, y, w, h, t, (value / div) % 10);
+      div /= 10;
+    }
+    x += w + gap;
+  }
+  return x;
+}
+
+// "bar:beat:quarter" in a fixed layout: the bar field is at least 3 digits wide, the beat field
+// as wide as the beats per bar need. Size and positions only change past bar 999.
+template <typename Graphics>
+void Draw(Graphics &gfx, unsigned bar, unsigned beat, unsigned sub, unsigned beats_per_bar) {
+
+  static constexpr int kFields = 3;
+  const unsigned values[kFields] = { bar, beat, sub };
+  int cells[kFields] = { CountDigits(bar), CountDigits(beats_per_bar), 1 };
+  if (cells[0] < 3) cells[0] = 3;
+  if (cells[1] < CountDigits(beat)) cells[1] = CountDigits(beat);
+  const int total_cells = cells[0] + cells[1] + cells[2];
+
+  // largest cell width that fits; tall, slim digits
+  int w = kMaxDigitHeight / 2, h = 0, t = 0, gap = 0, total = 0;
+  for (; w > 4; --w) {
+    h = 3 * w;
+    if (h > kMaxDigitHeight) h = kMaxDigitHeight;
+    t = w / 4; if (t < 2) t = 2;
+    gap = w / 4; if (gap < 2) gap = 2;
+    // digits with gaps inside fields; between fields: gap, colon, gap
+    total = total_cells * w + (total_cells - kFields) * gap + (kFields - 1) * (2 * gap + t);
+    if (total <= kWidth - 2 && h <= kHeight - 2)
+      break;
+  }
+
+  int x = (kWidth - total) / 2;
+  const int y = (kHeight - h) / 2;
+
+  for (int f = 0; f < kFields; ++f) {
+    x = DrawField(gfx, x, y, w, h, t, gap, values[f], cells[f]) - gap;
+    if (f < kFields - 1) { // colon
+      x += gap;
+      gfx.drawRect(x, y + h / 3 - t / 2, t, t);
+      gfx.drawRect(x, y + (2 * h) / 3 - t / 2, t, t);
+      x += t + gap;
+    }
+  }
+}
+
+} // namespace beatcounter_display
+} // namespace TU
+
+#endif // TU_BEATCOUNTER_H_

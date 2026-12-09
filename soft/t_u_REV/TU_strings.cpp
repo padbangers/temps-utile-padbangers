@@ -23,7 +23,7 @@ namespace TU {
 
   const char * const mode[] = { "MULT", "LFSR", "RAND", "EUCL", "LOGIC", "SEQ", "BURST", "DAC" };
 
-  const char * const dac_modes[] = { "BIN", "RAND", "T_M", "LGTC", "SEQ"};
+  const char * const dac_modes[] = { "BIN", "RAND", "T_M", "LGTC", "SEQ", "LFO", "ENV"};
   
   const char * const logic_tracking[] = { "state", "P_W"};
 

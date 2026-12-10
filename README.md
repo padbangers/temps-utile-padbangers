@@ -24,6 +24,8 @@ Everything the original firmware does is still there.
   - `beat: clocks/beat` sets the clock pulses per beat (1–96 PPQN).
   - `beat: beats/bar` sets the beats per bar (1–16).
 - The quarters field subdivides each beat into four. With fewer than 4 PPQN, it is interpolated from the measured beat length.
+- **Phrase boxes for phrase mixing:** four boxes down the left edge, one per 8 bars, 32 bars in all. Finished phrases are filled, the current one blinks, the ones still to come are empty. So you can see at a glance where you are in a 32-bar phrase and when the next one starts, which is when to bring in or drop the next track. While the counter waits for the first clock after a reset, all four boxes are empty.
+- The counter goes up to bar 9984 and then starts again at 1. 9984 is a multiple of 32, so the phrase boxes stay in step.
 
 ### Outputs overview (screensaver page 2)
 Turn the **left encoder** while the screensaver is showing to switch between the counter and the outputs page. This does not wake the screen.

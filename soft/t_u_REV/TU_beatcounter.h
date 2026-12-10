@@ -12,9 +12,12 @@ namespace TU {
 class BeatCounter {
 public:
   static constexpr uint16_t kMaxBars = 9984; // wraps to 1 after this; a multiple of 32 keeps the phrase boxes in step
+  static constexpr uint16_t kPhraseCycleBars = 32; // "phrase" count: 1..32, then 1 again
   static constexpr uint8_t kSubdivisions = 4; // "quarters" of a beat (16ths in 4/4)
   // a reset arriving this many core ticks (~5 ms) after a clock still counts as "on that clock"
   static constexpr uint16_t kResetWindowTicks = 83;
+  // clock stopped: no pulse for 4 pulse lengths, at least ~2 s -> back to 1:1:1
+  static constexpr uint32_t kMinStopTicks = 33333;
 
   void Init() {
     beat_period_ = 0;
@@ -29,8 +32,9 @@ public:
     sub_ = 1;
     pulse_ = 0;
     armed_ = true;
-    ticks_since_pulse_ = 0xFFFF;
+    ticks_since_pulse_ = 0xFFFFFFFF;
     ticks_since_beat_ = 0;
+    pulse_period_ = 0;
   }
 
   // safe to call from the UI; applied in the next Tick()
@@ -39,9 +43,10 @@ public:
   }
 
   // once per core ISR tick
-  void Tick(bool reset, bool pulse, uint8_t pulses_per_beat, uint8_t beats_per_bar) {
+  // max_bars: kMaxBars (endless) or kPhraseCycleBars
+  void Tick(bool reset, bool pulse, uint8_t pulses_per_beat, uint8_t beats_per_bar, uint16_t max_bars = kMaxBars) {
 
-    if (ticks_since_pulse_ < 0xFFFF)
+    if (ticks_since_pulse_ < 0xFFFFFFFF)
       ++ticks_since_pulse_;
     if (ticks_since_beat_ < 0xFFFFFFFF)
       ++ticks_since_beat_;
@@ -49,6 +54,13 @@ public:
     if (manual_reset_) {
       manual_reset_ = false;
       Arm();
+    }
+
+    // clock stopped: back to 1:1:1, the next clock is the downbeat again
+    if (!armed_ && pulse_period_ && !pulse) {
+      uint32_t stop_ticks = pulse_period_ < kMinStopTicks / 4 ? kMinStopTicks : 4 * pulse_period_;
+      if (ticks_since_pulse_ > stop_ticks)
+        Arm();
     }
 
     if (reset) {
@@ -64,6 +76,8 @@ public:
     }
 
     if (pulse) {
+      if (!armed_)
+        pulse_period_ = ticks_since_pulse_;
       ticks_since_pulse_ = 0;
       if (armed_) {
         armed_ = false;
@@ -77,7 +91,7 @@ public:
         ticks_since_beat_ = 0;
         if (++beat_ > beats_per_bar) {
           beat_ = 1;
-          if (++bar_ > kMaxBars)
+          if (++bar_ > max_bars)
             bar_ = 1;
         }
       }
@@ -107,7 +121,8 @@ private:
   volatile uint8_t sub_;
   uint8_t pulse_;
   bool armed_;
-  uint16_t ticks_since_pulse_;
+  uint32_t ticks_since_pulse_;
+  uint32_t pulse_period_;    // ticks between the last two clock pulses, 0 = unknown
   uint32_t ticks_since_beat_;
   uint32_t beat_period_;
   volatile bool manual_reset_;

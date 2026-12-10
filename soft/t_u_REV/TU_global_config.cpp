@@ -39,6 +39,10 @@ const char* const global_divisors_strings[] = {
   "-", "24PPQ", "48PPQ", "96PPQ"
 };
 
+const char* const beat_count_strings[] = {
+  "endless", "phrase"
+};
+
 static const uint8_t beat_ppqn_values[] = {
   1, 2, 3, 4, 6, 8, 12, 16, 24, 48, 96
 };
@@ -50,7 +54,8 @@ const char* const beat_ppqn_strings[] = {
 SETTINGS_DECLARE(TU::GlobalConfig, TU::GLOBAL_CONFIG_SETTING_LAST) {
   { 0, 0, 3, "TR1 global div", global_divisors_strings, settings::STORAGE_TYPE_U4 },
   { 0, 0, 1, "TR1 master", TU::Strings::no_yes, settings::STORAGE_TYPE_U4 },
-  { 0, 0, 10, "beat: clocks/beat", beat_ppqn_strings, settings::STORAGE_TYPE_U4 },
+  { 8, 0, 10, "beat: clocks/beat", beat_ppqn_strings, settings::STORAGE_TYPE_U4 }, // default 24 PPQN
+  { 0, 0, 1, "beat: count", beat_count_strings, settings::STORAGE_TYPE_U4 },
   { 4, 1, 16, "beat: beats/bar", NULL, settings::STORAGE_TYPE_U8 },
 };
 

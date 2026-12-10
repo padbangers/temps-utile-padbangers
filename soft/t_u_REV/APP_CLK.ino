@@ -3382,7 +3382,8 @@ void CLOCKS_isr() {
     bool reset = reset_source <= CHANNEL_TRIGGER_TR2 && (raw_triggers & (1 << reset_source));
     // the internal clock ticks once per beat
     uint8_t ppqn = clock_source == CHANNEL_TRIGGER_INTERNAL ? 1 : TU::global_config.beat_ppqn();
-    beat_counter.Tick(reset, pulse, ppqn, TU::global_config.beats_per_bar());
+    beat_counter.Tick(reset, pulse, ppqn, TU::global_config.beats_per_bar(),
+                      TU::global_config.beat_phrase() ? TU::BeatCounter::kPhraseCycleBars : TU::BeatCounter::kMaxBars);
   }
 
   // update channels:

@@ -1,10 +1,18 @@
-# Temps Utile — Padbangers Edition 1.0
+# Temps Utile — Padbangers Edition 1.1
 
 A modified firmware for the [Temps Utile](https://github.com/mxmxmx/temps_utile-) 6x clock generator (Teensy 3.2).
 It adds a big bar/beat counter, an outputs overview, an LFO and an envelope on the DAC output (channel 4), and O_C-style full-screen editors.
 Everything the original firmware does is still there.
 
-**Download:** [`utile_temps_padbangers1.0.hex`](https://github.com/padbangers/temps-utile-padbangers/releases/latest) (see *Releases*)
+**Download:** [`utile_temps_padbangers1.1.hex`](https://github.com/padbangers/temps-utile-padbangers/releases/latest) (see *Releases*)
+
+**Beat Counter manual:** [English](docs/manual/Padbangers-Beat-Counter-1.0-Manual-EN.pdf) · [Deutsch](docs/manual/Padbangers-Beat-Counter-1.0-Handbuch.pdf). It covers this firmware and the matching [BeatCount applet for O.R.N.8](https://github.com/padbangers/O_C-Phazerville/tree/octopus).
+
+### New in 1.1
+- **Clock stop resets the counter:** when the clock stops, the beat counter goes back to 1:1:1, and the next clock is the downbeat. The timeout is four times the last pulse interval, at least 2 s.
+- **Count mode** `beat: count` in the Conf menu: `endless`, or `phrase` (bars 1–32, then 1 again).
+- `beat: clocks/beat` now defaults to 24 PPQN.
+- Settings saved with 1.0 are kept.
 
 | Beat counter | Outputs |
 |---|---|
@@ -21,11 +29,13 @@ Everything the original firmware does is still there.
 - It follows **channel 1's clock source** (TR1, TR2 or the internal clock) and **channel 1's reset** (`reset/mute` = RST1 or RST2). A reset that arrives up to 5 ms after the clock still counts as the downbeat.
 - The left button (sync) also resets the counter.
 - Set the resolution in the global **Conf** menu:
-  - `beat: clocks/beat` sets the clock pulses per beat (1–96 PPQN).
+  - `beat: clocks/beat` sets the clock pulses per beat (1–96 PPQN, default 24).
   - `beat: beats/bar` sets the beats per bar (1–16).
+  - `beat: count` counts bars `endless` or by `phrase` (1–32, then 1 again).
+- **Clock stop:** if no clock arrives for four times the last pulse interval (at least 2 s), the counter goes back to 1:1:1 and the next clock is the downbeat. The internal clock always runs, so it never stops.
 - The quarters field subdivides each beat into four. With fewer than 4 PPQN, it is interpolated from the measured beat length.
 - **Phrase boxes for phrase mixing:** four boxes down the left edge, one per 8 bars, 32 bars in all. Finished phrases are filled, the current one blinks, the ones still to come are empty. So you can see at a glance where you are in a 32-bar phrase and when the next one starts, which is when to bring in or drop the next track. While the counter waits for the first clock after a reset, all four boxes are empty.
-- The counter goes up to bar 9984 and then starts again at 1. 9984 is a multiple of 32, so the phrase boxes stay in step.
+- In `endless` mode, the counter goes up to bar 9984 and then starts again at 1. 9984 is a multiple of 32, so the phrase boxes stay in step.
 
 ### Outputs overview (screensaver page 2)
 Turn the **left encoder** while the screensaver is showing to switch between the counter and the outputs page. This does not wake the screen.
@@ -104,9 +114,9 @@ The editor shows the live curve, with a dot that follows the output.
 
 ## Flashing
 1. Install the [Teensy Loader](https://www.pjrc.com/teensy/loader.html).
-2. Open `utile_temps_padbangers1.0.hex` in the Teensy Loader.
+2. Open `utile_temps_padbangers1.1.hex` in the Teensy Loader.
 3. Connect the Teensy by USB and press its program button.
-4. The splash screen should now show **padbangers 1.0**.
+4. The splash screen should now show **padbangers 1.1**.
 
 ⚠️ Do not power the module from USB and the Eurorack bus at the same time, unless the Teensy's VUSB/VIN trace is cut.
 

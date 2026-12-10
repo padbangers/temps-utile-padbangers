@@ -33,6 +33,9 @@ enum GLOBAL_CONFIG_SETTING {
   GLOBAL_CONFIG_SETTING_DIV1,
   GLOBAL_CONFIG_SETTING_SLAVE_TR1,
   GLOBAL_CONFIG_SETTING_BEAT_PPQN,
+  // stored in the spare nibble after BEAT_PPQN: no change in storage size,
+  // settings saved by older versions read it as 0 (endless)
+  GLOBAL_CONFIG_SETTING_BEAT_COUNT,
   GLOBAL_CONFIG_SETTING_BEATS_PER_BAR,
   GLOBAL_CONFIG_SETTING_LAST
 };
@@ -54,6 +57,11 @@ public:
 
   uint8_t beats_per_bar() const {
     return values_[GLOBAL_CONFIG_SETTING_BEATS_PER_BAR];
+  }
+
+  // beat counter: count bars endlessly, or start over at 1 after 32 bars (one phrase cycle)
+  bool beat_phrase() const {
+    return values_[GLOBAL_CONFIG_SETTING_BEAT_COUNT];
   }
 
   void Apply();

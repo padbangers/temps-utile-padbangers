@@ -4068,7 +4068,9 @@ void CLOCKS_screensaver() {
   if (page)
     CLOCKS_outputs_screen();
   else
-    TU::beatcounter_display::Draw(graphics, beat_counter.bar(), beat_counter.beat(), beat_counter.sub(), TU::global_config.beats_per_bar());
+    // phrase boxes: the current one blinks at ~2 Hz
+    TU::beatcounter_display::Draw(graphics, beat_counter.bar(), beat_counter.beat(), beat_counter.sub(),
+                                  TU::global_config.beats_per_bar(), !beat_counter.armed(), (millis() / 250) & 1);
 }
 
 // six squares showing channel activity (tempo page)

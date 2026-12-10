@@ -11,7 +11,7 @@ namespace TU {
 
 class BeatCounter {
 public:
-  static constexpr uint16_t kMaxBars = 9999;
+  static constexpr uint16_t kMaxBars = 9984; // wraps to 1 after this; a multiple of 32 keeps the phrase boxes in step
   static constexpr uint8_t kSubdivisions = 4; // "quarters" of a beat (16ths in 4/4)
   // a reset arriving this many core ticks (~5 ms) after a clock still counts as "on that clock"
   static constexpr uint16_t kResetWindowTicks = 83;
@@ -99,6 +99,7 @@ public:
   uint16_t bar() const { return bar_; }
   uint8_t beat() const { return beat_; }
   uint8_t sub() const { return sub_; }
+  bool armed() const { return armed_; }  // waiting for the first clock after a reset
 
 private:
   volatile uint16_t bar_;
@@ -117,6 +118,30 @@ namespace beatcounter_display {
 static constexpr int kWidth = 128;
 static constexpr int kHeight = 64;
 static constexpr int kMaxDigitHeight = 60;
+
+// Phrase boxes for phrase mixing, down the left edge: one per 8 bars, 32 bars
+// in all. Finished phrases are filled, the current one blinks, later ones are
+// empty; all empty while waiting for the first clock.
+static constexpr int kPhraseBars = 8;
+static constexpr int kPhrases = 4;
+static constexpr int kPhraseW = 6, kPhraseH = 13, kPhraseGap = 4; // 4 x 13 + 3 x 4 = 64
+static constexpr int kCounterX = kPhraseW + 2;                    // counter area starts here
+
+template <typename Graphics>
+void DrawPhrases(Graphics &gfx, unsigned bar, bool running, bool blink_on) {
+  const int current = running ? ((bar - 1) / kPhraseBars) % kPhrases : -1;
+  for (int i = 0; i < kPhrases; ++i) {
+    const int y = i * (kPhraseH + kPhraseGap);
+    if (i < current || (i == current && blink_on)) {
+      gfx.drawRect(0, y, kPhraseW, kPhraseH);
+    } else {
+      gfx.drawRect(0, y, kPhraseW, 1);
+      gfx.drawRect(0, y + kPhraseH - 1, kPhraseW, 1);
+      gfx.drawRect(0, y + 1, 1, kPhraseH - 2);
+      gfx.drawRect(kPhraseW - 1, y + 1, 1, kPhraseH - 2);
+    }
+  }
+}
 
 //                                     0     1     2     3     4     5     6     7     8     9
 static const uint8_t kSegments[10] = { 0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F };
@@ -173,8 +198,12 @@ int DrawField(Graphics &gfx, int x, int y, int w, int h, int t, int gap, unsigne
 
 // "bar:beat:quarter" in a fixed layout: the bar field is at least 3 digits wide, the beat field
 // as wide as the beats per bar need. Size and positions only change past bar 999.
+// The phrase boxes sit at the left edge; the counter is centred in the rest.
 template <typename Graphics>
-void Draw(Graphics &gfx, unsigned bar, unsigned beat, unsigned sub, unsigned beats_per_bar) {
+void Draw(Graphics &gfx, unsigned bar, unsigned beat, unsigned sub, unsigned beats_per_bar,
+          bool running, bool blink_on) {
+  DrawPhrases(gfx, bar, running, blink_on);
+  static constexpr int kAreaW = kWidth - kCounterX;
 
   static constexpr int kFields = 3;
   const unsigned values[kFields] = { bar, beat, sub };
@@ -192,11 +221,11 @@ void Draw(Graphics &gfx, unsigned bar, unsigned beat, unsigned sub, unsigned bea
     gap = w / 4; if (gap < 2) gap = 2;
     // digits with gaps inside fields; between fields: gap, colon, gap
     total = total_cells * w + (total_cells - kFields) * gap + (kFields - 1) * (2 * gap + t);
-    if (total <= kWidth - 2 && h <= kHeight - 2)
+    if (total <= kAreaW - 2 && h <= kHeight - 2)
       break;
   }
 
-  int x = (kWidth - total) / 2;
+  int x = kCounterX + (kAreaW - total) / 2;
   const int y = (kHeight - h) / 2;
 
   for (int f = 0; f < kFields; ++f) {

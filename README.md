@@ -16,7 +16,7 @@ Everything the original firmware does is still there.
 
 | Beat counter | Outputs |
 |---|---|
-| ![Beat counter](docs/images/screensaver.png) | ![Outputs](docs/images/outputs.png) |
+| ![Beat counter, animated](docs/images/beatcounter.gif) | ![Outputs](docs/images/outputs.png) |
 | **Envelope editor** | **LFO editor** |
 | ![Envelope editor](docs/images/envelope_editor.png) | ![LFO editor](docs/images/lfo_editor.png) |
 

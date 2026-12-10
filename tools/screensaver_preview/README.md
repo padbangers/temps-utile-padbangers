@@ -4,6 +4,11 @@ Renders the beat counter screensaver with the firmware's own TU_beatcounter.h:
 
     c++ -std=c++17 -I ../../soft/t_u_REV preview.cpp -o preview && ./preview out.ppm && sips -s format png out.ppm --out out.png
 
+Animated version (`docs/images/beatcounter.gif`): 4/4 at 120 BPM from bar 7 to bar 9, one frame per quarter of a beat:
+
+    c++ -std=c++17 -I ../../soft/t_u_REV animate.cpp -o animate && mkdir -p frames && ./animate frames
+    ffmpeg -framerate 8 -i frames/%03d.ppm -filter_complex "split[a][b];[a]palettegen=max_colors=8[p];[b][p]paletteuse=dither=none" -loop 0 beatcounter.gif
+
 ## Outputs page
 
 Uses the firmware's real graphics library (weegfx). It needs a stub `Arduino.h`

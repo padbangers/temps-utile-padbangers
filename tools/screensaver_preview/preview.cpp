@@ -31,6 +31,7 @@ int main(int argc, char **argv) {
     { "nach Reset (wartet auf Clock)", 1, 4, 0, 8333, 0 },
     { "Downbeat Takt 5", 1, 4, 17, 8333, 100 },
     { "Takt 12, Beat 3, 4. Viertel", 1, 4, 47, 8333, 7000 },
+    // (bar 12: second phrase blinking; bar 128: last phrase of 32 bars)
     { "Takt 128, Beat 4", 24, 4, 24 * 511 + 1, 347, 100 },
   };
 
@@ -43,7 +44,7 @@ int main(int argc, char **argv) {
       for (int t = 0; t < rest; ++t) bc.Tick(false, false, cases[c].ppqn, cases[c].bpb);
     }
     g.clear();
-    TU::beatcounter_display::Draw(g, bc.bar(), bc.beat(), bc.sub(), cases[c].bpb);
+    TU::beatcounter_display::Draw(g, bc.bar(), bc.beat(), bc.sub(), cases[c].bpb, !bc.armed(), true);
     printf("%-52s -> %u:%u:%u\n", cases[c].label, bc.bar(), bc.beat(), bc.sub());
 
     int ox = (c % cols) * pw, oy = (c / cols) * ph;

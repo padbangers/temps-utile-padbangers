@@ -18,3 +18,10 @@ Uses the firmware's real graphics library (weegfx). It needs a stub `Arduino.h`
     c++ -std=gnu++17 -Dtypeof=__typeof__ -c -I stub -I ../../soft/t_u_REV/src -I ../../soft/t_u_REV -include stub/Arduino.h weegfx.cpp -o weegfx.o
     c++ -std=gnu++17 -Dtypeof=__typeof__ -I stub -I ../../soft/t_u_REV -include stub/Arduino.h preview_outputs.cpp weegfx.o -o preview_outputs
     ./preview_outputs out.ppm && sips -s format png out.ppm --out out.png
+
+## Tempo page
+
+Same setup as the outputs page; draws the tempo page (title bar, channel squares, counter line, beat circles and phrase boxes):
+
+    c++ -std=gnu++17 -Dtypeof=__typeof__ -I stub -I ../../soft/t_u_REV -include stub/Arduino.h preview_tempo.cpp weegfx.o -o preview_tempo
+    ./preview_tempo out.ppm && sips -s format png out.ppm --out out.png

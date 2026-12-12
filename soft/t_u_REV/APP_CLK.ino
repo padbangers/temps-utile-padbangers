@@ -3967,6 +3967,13 @@ void CLOCKS_menu() {
         snprintf(counter, sizeof(counter), "%u:%u:%u", beat_counter.bar(), beat_counter.beat(), beat_counter.sub());
         graphics.setPrintPos(64 - (int)strlen(counter) * 3, 53);
         graphics.print(counter);
+        // beat circles left of the counter, phrase boxes right of it (the counter
+        // text is at most 9 characters, so x 0..35 and 101..127 stay free)
+        const bool running = !beat_counter.armed();
+        TU::beatcounter_display::DrawBeatsSmall(graphics, 0, 50, 36, 14, TU::global_config.beats_per_bar(),
+                                                running ? beat_counter.beat() - 1 : -1, beat_counter.flash());
+        TU::beatcounter_display::DrawPhrasesRow(graphics, 128 - TU::beatcounter_display::kPhraseRowW, 53,
+                                                beat_counter.bar(), running, (millis() / 250) & 1);
       }
         break;
       case CHANNEL_SETTING_INTERNAL_CLK:
@@ -4072,9 +4079,10 @@ void CLOCKS_screensaver() {
   if (page)
     CLOCKS_outputs_screen();
   else
-    // phrase boxes: the current one blinks at ~2 Hz
+    // phrase boxes: the current one blinks at ~2 Hz; phrase count adds the beat circles
     TU::beatcounter_display::Draw(graphics, beat_counter.bar(), beat_counter.beat(), beat_counter.sub(),
-                                  TU::global_config.beats_per_bar(), !beat_counter.armed(), (millis() / 250) & 1);
+                                  TU::global_config.beats_per_bar(), !beat_counter.armed(), (millis() / 250) & 1,
+                                  TU::global_config.beat_phrase(), beat_counter.flash());
 }
 
 // six squares showing channel activity (tempo page)

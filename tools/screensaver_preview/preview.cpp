@@ -20,31 +20,37 @@ int main(int argc, char **argv) {
   const int S = 4;          // pixel scale
   const int B = 24;         // bezel
   const int L = 0;         // label area
-  const int cols = 2, rows = 2;
+  const int cols = 2, rows = 4;
   const int pw = 128 * S + 2 * B, ph = 64 * S + 2 * B + L;
   const int W = cols * pw, H = rows * ph;
   std::vector<uint8_t> img(W * H * 3, 0);
 
   // ticks are core ISR ticks (16.67 kHz); 120 BPM = 8333 ticks per beat
-  struct Case { const char *label; int ppqn, bpb, pulses, period, extra_ticks; };
-  Case cases[4] = {
-    { "nach Reset (wartet auf Clock)", 1, 4, 0, 8333, 0 },
-    { "Downbeat Takt 5", 1, 4, 17, 8333, 100 },
-    { "Takt 12, Beat 3, 4. Viertel", 1, 4, 47, 8333, 7000 },
+  struct Case { const char *label; int ppqn, bpb, pulses, period, extra_ticks; bool phrase; };
+  Case cases[] = {
+    { "nach Reset (wartet auf Clock)", 1, 4, 0, 8333, 0, false },
+    { "Downbeat Takt 5", 1, 4, 17, 8333, 100, false },
+    { "Takt 12, Beat 3, 4. Viertel", 1, 4, 47, 8333, 7000, false },
     // (bar 12: second phrase blinking; bar 128: last phrase of 32 bars)
-    { "Takt 128, Beat 4", 24, 4, 24 * 511 + 1, 347, 100 },
+    { "Takt 128, Beat 4", 24, 4, 24 * 511 + 1, 347, 100, false },
+    // phrase count: beat circles below the counter
+    { "Phrase 4/4, Takt 12, Beat 3 (Flash)", 1, 4, 47, 8333, 100, true },
+    { "Phrase 7/8, Takt 3, Beat 5", 1, 7, 19, 8333, 4000, true },
+    { "Phrase 12/8, Takt 27, Beat 8", 1, 12, 26 * 12 + 8, 8333, 4000, true },
+    { "Phrase 16/16, nach Reset", 1, 16, 0, 8333, 0, true },
   };
+  const int ncases = sizeof(cases) / sizeof(cases[0]);
 
   FakeGraphics g;
-  for (int c = 0; c < 4; ++c) {
+  for (int c = 0; c < ncases; ++c) {
     TU::BeatCounter bc; bc.Init();
     for (int p = 0; p < cases[c].pulses; ++p) {
-      bc.Tick(false, true, cases[c].ppqn, cases[c].bpb);
+      bc.Tick(false, true, cases[c].ppqn, cases[c].bpb, cases[c].phrase ? TU::BeatCounter::kPhraseCycleBars : TU::BeatCounter::kMaxBars);
       int rest = (p == cases[c].pulses - 1) ? cases[c].extra_ticks : cases[c].period - 1;
-      for (int t = 0; t < rest; ++t) bc.Tick(false, false, cases[c].ppqn, cases[c].bpb);
+      for (int t = 0; t < rest; ++t) bc.Tick(false, false, cases[c].ppqn, cases[c].bpb, cases[c].phrase ? TU::BeatCounter::kPhraseCycleBars : TU::BeatCounter::kMaxBars);
     }
     g.clear();
-    TU::beatcounter_display::Draw(g, bc.bar(), bc.beat(), bc.sub(), cases[c].bpb, !bc.armed(), true);
+    TU::beatcounter_display::Draw(g, bc.bar(), bc.beat(), bc.sub(), cases[c].bpb, !bc.armed(), true, cases[c].phrase, bc.flash());
     printf("%-52s -> %u:%u:%u\n", cases[c].label, bc.bar(), bc.beat(), bc.sub());
 
     int ox = (c % cols) * pw, oy = (c / cols) * ph;

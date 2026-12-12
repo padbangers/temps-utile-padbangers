@@ -18,6 +18,8 @@ public:
   static constexpr uint16_t kResetWindowTicks = 83;
   // clock stopped: no pulse for 4 pulse lengths, at least ~2 s -> back to 1:1:1
   static constexpr uint32_t kMinStopTicks = 33333;
+  // the current beat circle flashes a bit bigger for ~100 ms after the beat starts
+  static constexpr uint32_t kFlashTicks = 1700;
 
   void Init() {
     beat_period_ = 0;
@@ -114,6 +116,7 @@ public:
   uint8_t beat() const { return beat_; }
   uint8_t sub() const { return sub_; }
   bool armed() const { return armed_; }  // waiting for the first clock after a reset
+  bool flash() const { return !armed_ && ticks_since_beat_ < kFlashTicks; } // a beat just started
 
 private:
   volatile uint16_t bar_;
@@ -154,6 +157,139 @@ void DrawPhrases(Graphics &gfx, unsigned bar, bool running, bool blink_on) {
       gfx.drawRect(0, y + kPhraseH - 1, kPhraseW, 1);
       gfx.drawRect(0, y + 1, 1, kPhraseH - 2);
       gfx.drawRect(kPhraseW - 1, y + 1, 1, kPhraseH - 2);
+    }
+  }
+}
+
+// Beat circles (as in the BeatCount applet), in a column right of the phrase
+// boxes. The current beat is filled and flashes a bit bigger right after it
+// starts; beat 1 carries a dot when it isn't current. Up to 8 beats sit in one
+// column (with 4 beats one next to each phrase box); more are split over two
+// columns. The circle size follows the number of beats per column.
+struct BeatsLayout {
+  int cols, per_col, pitch, r, col_pitch, width;
+  explicit BeatsLayout(int beats) {
+    if (beats < 1) beats = 1;
+    cols = beats > 8 ? 2 : 1;
+    per_col = (beats + cols - 1) / cols;
+    pitch = kHeight / per_col;
+    if (pitch > 16) pitch = 16;
+    r = (pitch - 3) / 2; // at least 1 px between circles, also when one flashes
+    if (r > 5) r = 5;
+    if (r < 1) r = 1;
+    col_pitch = 2 * r + 4;
+    width = (cols - 1) * col_pitch + 2 * r + 3; // room for the flash
+  }
+};
+
+template <typename Graphics>
+void FillCircle(Graphics &gfx, int cx, int cy, int r) {
+  for (int dy = -r; dy <= r; ++dy) {
+    int dx = 0;
+    while ((dx + 1) * (dx + 1) + dy * dy <= r * r + r) ++dx;
+    gfx.drawRect(cx - dx, cy + dy, 2 * dx + 1, 1);
+  }
+}
+
+template <typename Graphics>
+void RingCircle(Graphics &gfx, int cx, int cy, int r) {
+  // rows of the disc minus the inner disc
+  for (int dy = -r; dy <= r; ++dy) {
+    int dx = 0;
+    while ((dx + 1) * (dx + 1) + dy * dy <= r * r + r) ++dx;
+    int ix = -1;
+    const int ri = r - 1;
+    if (dy * dy <= ri * ri + ri) {
+      ix = 0;
+      while ((ix + 1) * (ix + 1) + dy * dy <= ri * ri + ri) ++ix;
+    }
+    if (ix < 0) {
+      gfx.drawRect(cx - dx, cy + dy, 2 * dx + 1, 1);
+    } else {
+      gfx.drawRect(cx - dx, cy + dy, dx - ix, 1);
+      gfx.drawRect(cx + ix + 1, cy + dy, dx - ix, 1);
+    }
+  }
+}
+
+// current: 0-based beat, -1 = none (waiting for the first clock)
+template <typename Graphics>
+void DrawBeats(Graphics &gfx, int x, const BeatsLayout &l, int beats, int current, bool flash) {
+  const int y0 = (kHeight - l.per_col * l.pitch) / 2 + l.pitch / 2;
+  for (int i = 0; i < beats; ++i) {
+    const int cx = x + 1 + l.r + (i / l.per_col) * l.col_pitch;
+    const int cy = y0 + (i % l.per_col) * l.pitch;
+    if (i == current) {
+      FillCircle(gfx, cx, cy, flash ? l.r + 1 : l.r);
+    } else {
+      RingCircle(gfx, cx, cy, l.r);
+      if (i == 0) {
+        if (l.r >= 5) gfx.drawRect(cx - 1, cy - 1, 3, 3);
+        else gfx.drawRect(cx, cy, 1, 1);
+      }
+    }
+  }
+}
+
+// Small versions for the tempo page, next to the counter text line.
+
+// Beat circles in a box of w x h: one row, or two if that gives bigger
+// circles. Very small circles (r = 1) don't flash and carry no dot.
+struct BeatsGrid {
+  int rows, per_row, pitch_x, pitch_y, r;
+  BeatsGrid(int beats, int w, int h) : rows(1), per_row(1), pitch_x(1), pitch_y(1), r(-1) {
+    if (beats < 1) beats = 1;
+    for (int n = 1; n <= 2; ++n) {
+      const int pr = (beats + n - 1) / n;
+      const int px = w / pr, py = h / n;
+      const int p = px < py ? px : py;
+      int rr = p >= 3 ? (p - 3) / 2 : -1;
+      if (rr > 5) rr = 5;
+      if (rr > r) { r = rr; rows = n; per_row = pr; pitch_x = px; pitch_y = py; }
+    }
+    if (r < 1) r = 1;
+  }
+  bool can_flash() const {
+    const int p = pitch_x < pitch_y ? pitch_x : pitch_y;
+    return 2 * r + 3 <= p;
+  }
+};
+
+template <typename Graphics>
+void DrawBeatsSmall(Graphics &gfx, int x, int y, int w, int h, int beats, int current, bool flash) {
+  const BeatsGrid l(beats, w, h);
+  const int x0 = x + (w - l.per_row * l.pitch_x) / 2 + l.pitch_x / 2;
+  const int y0 = y + (h - l.rows * l.pitch_y) / 2 + l.pitch_y / 2;
+  for (int i = 0; i < beats; ++i) {
+    const int cx = x0 + (i % l.per_row) * l.pitch_x;
+    const int cy = y0 + (i / l.per_row) * l.pitch_y;
+    if (i == current) {
+      FillCircle(gfx, cx, cy, flash && l.can_flash() ? l.r + 1 : l.r);
+    } else {
+      RingCircle(gfx, cx, cy, l.r);
+      if (i == 0 && l.r >= 2) {
+        if (l.r >= 5) gfx.drawRect(cx - 1, cy - 1, 3, 3);
+        else gfx.drawRect(cx, cy, 1, 1);
+      }
+    }
+  }
+}
+
+// the four phrase boxes in a row, 6 x 7 each: x .. x + 26
+static constexpr int kPhraseRowW = 4 * 6 + 3;
+
+template <typename Graphics>
+void DrawPhrasesRow(Graphics &gfx, int x, int y, unsigned bar, bool running, bool blink_on) {
+  const int w = 6, h = 7;
+  const int current = running ? ((bar - 1) / kPhraseBars) % kPhrases : -1;
+  for (int i = 0; i < kPhrases; ++i, x += w + 1) {
+    if (i < current || (i == current && blink_on)) {
+      gfx.drawRect(x, y, w, h);
+    } else {
+      gfx.drawRect(x, y, w, 1);
+      gfx.drawRect(x, y + h - 1, w, 1);
+      gfx.drawRect(x, y + 1, 1, h - 2);
+      gfx.drawRect(x + w - 1, y + 1, 1, h - 2);
     }
   }
 }
@@ -213,17 +349,23 @@ int DrawField(Graphics &gfx, int x, int y, int w, int h, int t, int gap, unsigne
 
 // "bar:beat:quarter" in a fixed layout: the bar field is at least 3 digits wide, the beat field
 // as wide as the beats per bar need. Size and positions only change past bar 999.
-// The phrase boxes sit at the left edge; the counter is centred in the rest.
+// The phrase boxes sit at the left edge, the beat circles next to them; the
+// counter is centred in the rest.
+// phrase: phrase count (bars 1..32), so the bar field needs only 2 digits.
 template <typename Graphics>
 void Draw(Graphics &gfx, unsigned bar, unsigned beat, unsigned sub, unsigned beats_per_bar,
-          bool running, bool blink_on) {
+          bool running, bool blink_on, bool phrase = false, bool flash = false) {
   DrawPhrases(gfx, bar, running, blink_on);
-  static constexpr int kAreaW = kWidth - kCounterX;
+  const BeatsLayout beats(beats_per_bar);
+  DrawBeats(gfx, kCounterX, beats, beats_per_bar, running ? static_cast<int>(beat) - 1 : -1, flash);
+  const int area_x = kCounterX + beats.width + 2;
+  const int area_w = kWidth - area_x;
 
   static constexpr int kFields = 3;
   const unsigned values[kFields] = { bar, beat, sub };
   int cells[kFields] = { CountDigits(bar), CountDigits(beats_per_bar), 1 };
-  if (cells[0] < 3) cells[0] = 3;
+  const int min_bar_cells = phrase ? 2 : 3;
+  if (cells[0] < min_bar_cells) cells[0] = min_bar_cells;
   if (cells[1] < CountDigits(beat)) cells[1] = CountDigits(beat);
   const int total_cells = cells[0] + cells[1] + cells[2];
 
@@ -236,11 +378,11 @@ void Draw(Graphics &gfx, unsigned bar, unsigned beat, unsigned sub, unsigned bea
     gap = w / 4; if (gap < 2) gap = 2;
     // digits with gaps inside fields; between fields: gap, colon, gap
     total = total_cells * w + (total_cells - kFields) * gap + (kFields - 1) * (2 * gap + t);
-    if (total <= kAreaW - 2 && h <= kHeight - 2)
+    if (total <= area_w - 2 && h <= kHeight - 2)
       break;
   }
 
-  int x = kCounterX + (kAreaW - total) / 2;
+  int x = area_x + (area_w - total) / 2;
   const int y = (kHeight - h) / 2;
 
   for (int f = 0; f < kFields; ++f) {

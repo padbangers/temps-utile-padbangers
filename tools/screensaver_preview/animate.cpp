@@ -2,7 +2,8 @@
 // Uses the firmware's own TU_beatcounter.h; only drawRect is emulated.
 // Scene: 4/4 at 120 BPM, one frame per quarter of a beat (125 ms), from bar 7
 // to the end of bar 9, so the first phrase box fills and the second starts
-// blinking (blink every 250 ms, as on the module).
+// blinking (blink every 250 ms, as on the module). Each frame is drawn right
+// after its clock pulse, so the current beat circle flashes on the beat.
 //
 //   clang++ -std=c++17 -I../../soft/t_u_REV animate.cpp -o animate
 //   ./animate /tmp/frames && ffmpeg -framerate 8 -i /tmp/frames/%03d.ppm ... beatcounter.gif
@@ -53,12 +54,12 @@ int main(int argc, char **argv) {
 
   TU::BeatCounter bc;
   bc.Init();
-  auto Pulse = [&]() {
-    bc.Tick(false, true, kPpqn, kBeats);
+  auto Pulse = [&]() { bc.Tick(false, true, kPpqn, kBeats); };
+  auto Rest = [&]() {
     for (int t = 1; t < kPulseTicks; ++t) bc.Tick(false, false, kPpqn, kBeats);
   };
   // run up to the first frame: 1:1:1 is the first pulse
-  for (int p = 0; p < (kStartBar - 1) * kBeats * kPpqn; ++p) Pulse();
+  for (int p = 0; p < (kStartBar - 1) * kBeats * kPpqn; ++p) { Pulse(); Rest(); }
 
   FakeGraphics g;
   const int frames = (kEndBar - kStartBar + 1) * kBeats * kPpqn;
@@ -66,10 +67,12 @@ int main(int argc, char **argv) {
     Pulse();
     g.clear();
     const bool blink_on = !((k / 2) & 1);  // 250 ms on, 250 ms off
-    TU::beatcounter_display::Draw(g, bc.bar(), bc.beat(), bc.sub(), kBeats, !bc.armed(), blink_on);
+    TU::beatcounter_display::Draw(g, bc.bar(), bc.beat(), bc.sub(), kBeats, !bc.armed(), blink_on,
+                                  false, bc.flash());
     char name[16];
     snprintf(name, sizeof(name), "/%03d.ppm", k);
     WritePPM(dir + name, g);
+    Rest();
   }
   printf("%d frames, last %u:%u:%u\n", frames, bc.bar(), bc.beat(), bc.sub());
   return 0;

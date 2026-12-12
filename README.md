@@ -1,12 +1,22 @@
-# Temps Utile — Padbangers Edition 1.2
+# Temps Utile — Padbangers Edition 1.3
 
 A modified firmware for the [Temps Utile](https://github.com/mxmxmx/temps_utile-) 6x clock generator (Teensy 3.2).
-It adds a big bar/beat counter, an outputs overview, an LFO and an envelope on the DAC output (channel 4), and O_C-style full-screen editors.
+It adds a big bar/beat counter with a selectable time signature, an outputs overview, an LFO and an envelope on the DAC output (channel 4), and O_C-style full-screen editors.
 Everything the original firmware does is still there.
 
-**Download:** [`utile_temps_padbangers1.2.hex`](https://github.com/padbangers/temps-utile-padbangers/releases/latest) (see *Releases*)
+**Download:** [`utile_temps_padbangers1.3.hex`](https://github.com/padbangers/temps-utile-padbangers/releases/latest) (see *Releases*)
 
 **Beat Counter manual:** [English](docs/manual/Padbangers-Beat-Counter-1.0-Manual-EN.pdf) · [Deutsch](docs/manual/Padbangers-Beat-Counter-1.0-Handbuch.pdf). It covers this firmware and the matching [BeatCount applet for O.R.N.8](https://github.com/padbangers/O_C-Phazerville/tree/octopus).
+
+### New in 1.3
+- **Beat circles:** the counter screen shows one circle per beat of the bar in a column next to the phrase boxes, as in the BeatCount applet. The current beat is filled and flashes a bit bigger as it starts, beat 1 carries a dot. In 4/4 there is one circle next to each phrase box.
+- **Any time signature from 1 to 16 beats per bar** (`beat: beats/bar` in the Conf menu): 3/4, 4/4, 5/4, 7/8, 12/8 … the counter and the beat circles follow it. Up to 8 beats sit in one column, more are split over two.
+- **Tempo page** (press UP once): beat circles left of the counter line, phrase boxes right of it.
+- Settings saved with 1.0 to 1.2 are kept.
+
+| Time signatures (phrase count) | Tempo page |
+|---|---|
+| ![Beat counter in 4/4, 7/8, 12/8 and 16/16](docs/images/beatcounter_time_signatures.png) | ![Tempo page](docs/images/tempo_page.png) |
 
 ### New in 1.2
 - **Fix: TR1 global div after power-up.** With `TR1 global div` set (24/48/96 PPQ), the module ran far too fast after power-up, because the saved divisor was only applied after the next change in the Conf menu. It is now applied as soon as the preset loads.
@@ -29,16 +39,18 @@ Everything the original firmware does is still there.
 ## What's new
 
 ### Beat counter (screensaver page 1)
-- Large `bars:beats:quarters` display that fills the screen. The digits are monospaced in fixed fields, so the counter never jumps in width. The `1` has a flag and a foot, so it is as wide as every other digit.
+- Large `bars:beats:quarters` display that fills the screen, with the beat circles and phrase boxes down the left edge. The digits are monospaced in fixed fields, so the counter never jumps in width. The `1` has a flag and a foot, so it is as wide as every other digit.
 - It follows **channel 1's clock source** (TR1, TR2 or the internal clock) and **channel 1's reset** (`reset/mute` = RST1 or RST2). A reset that arrives up to 5 ms after the clock still counts as the downbeat.
 - The left button (sync) also resets the counter.
-- Set the resolution in the global **Conf** menu:
+- **Time signature:** set the beats per bar from 1 to 16 in the global **Conf** menu (long-press the right encoder, turn the left encoder to the *Conf* page). There is no denominator: 7/8 is 7 beats per bar, and how long a beat is follows from `beat: clocks/beat`.
+  - `beat: beats/bar` sets the beats per bar (1–16, default 4).
   - `beat: clocks/beat` sets the clock pulses per beat (1–96 PPQN, default 24).
-  - `beat: beats/bar` sets the beats per bar (1–16).
   - `beat: count` counts bars `endless` or by `phrase` (1–32, then 1 again).
 - **Clock stop:** if no clock arrives for four times the last pulse interval (at least 2 s), the counter goes back to 1:1:1 and the next clock is the downbeat. The internal clock always runs, so it never stops.
 - The quarters field subdivides each beat into four. With fewer than 4 PPQN, it is interpolated from the measured beat length.
 - **Phrase boxes for phrase mixing:** four boxes down the left edge, one per 8 bars, 32 bars in all. Finished phrases are filled, the current one blinks, the ones still to come are empty. So you can see at a glance where you are in a 32-bar phrase and when the next one starts, which is when to bring in or drop the next track. While the counter waits for the first clock after a reset, all four boxes are empty.
+- **Beat circles:** one circle per beat of the bar, in a column right of the phrase boxes. The current beat is filled and flashes a bit bigger for about 100 ms as it starts; beat 1 carries a dot when it isn't current. Up to 8 beats sit in one column (in 4/4 one next to each phrase box), more are split over two columns; the circles get smaller the more beats a bar has. They are all empty while the counter waits for the first clock.
+- In `phrase` mode the bar needs only two digits, so the counter is a bit bigger.
 - In `endless` mode, the counter goes up to bar 9984 and then starts again at 1. 9984 is a multiple of 32, so the phrase boxes stay in step.
 
 ### Outputs overview (screensaver page 2)
@@ -59,7 +71,7 @@ The outputs page has one cell per channel, and each cell shows what that channel
 | DAC: envelope | the curve, with a dot that follows the output |
 
 ### Tempo page
-- Press **UP** once to open the tempo page (the clock overview). It now also shows a small beat counter.
+- Press **UP** once to open the tempo page (the clock overview). Below the channel activity squares it shows the beat counter as a text line, the **beat circles** left of it and the **phrase boxes** right of it.
 - Press **UP** a second time to jump straight into the screensaver.
 
 ### LFO (channel 4, DAC mode `LFO`)
@@ -118,9 +130,9 @@ The editor shows the live curve, with a dot that follows the output.
 
 ## Flashing
 1. Install the [Teensy Loader](https://www.pjrc.com/teensy/loader.html).
-2. Open `utile_temps_padbangers1.2.hex` in the Teensy Loader.
+2. Open `utile_temps_padbangers1.3.hex` in the Teensy Loader.
 3. Connect the Teensy by USB and press its program button.
-4. The splash screen should now show **padbangers 1.2**.
+4. The splash screen should now show **padbangers 1.3**.
 
 ⚠️ Do not power the module from USB and the Eurorack bus at the same time, unless the Teensy's VUSB/VIN trace is cut.
 

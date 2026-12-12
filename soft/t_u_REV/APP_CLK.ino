@@ -3229,6 +3229,9 @@ size_t CLOCKS_restore(util::StreamBufferReader &stream_buffer) {
   clock_channel[CLOCK_CHANNEL_4].cv_pattern_changed(clock_channel[CLOCK_CHANNEL_4].get_cv_mask(), true);
 
   TU::global_config.Restore(stream_buffer);
+  // push the restored TR1 divisor / master settings to the inputs, otherwise
+  // they only take effect after the next change in the global menu
+  TU::global_config.Apply();
 
   return stream_buffer.underflow() ? 0 : stream_buffer.read();
 }

@@ -1,12 +1,16 @@
-# Temps Utile — Padbangers Edition 1.1
+# Temps Utile — Padbangers Edition 1.2
 
 A modified firmware for the [Temps Utile](https://github.com/mxmxmx/temps_utile-) 6x clock generator (Teensy 3.2).
 It adds a big bar/beat counter, an outputs overview, an LFO and an envelope on the DAC output (channel 4), and O_C-style full-screen editors.
 Everything the original firmware does is still there.
 
-**Download:** [`utile_temps_padbangers1.1.hex`](https://github.com/padbangers/temps-utile-padbangers/releases/latest) (see *Releases*)
+**Download:** [`utile_temps_padbangers1.2.hex`](https://github.com/padbangers/temps-utile-padbangers/releases/latest) (see *Releases*)
 
 **Beat Counter manual:** [English](docs/manual/Padbangers-Beat-Counter-1.0-Manual-EN.pdf) · [Deutsch](docs/manual/Padbangers-Beat-Counter-1.0-Handbuch.pdf). It covers this firmware and the matching [BeatCount applet for O.R.N.8](https://github.com/padbangers/O_C-Phazerville/tree/octopus).
+
+### New in 1.2
+- **Fix: TR1 global div after power-up.** With `TR1 global div` set (24/48/96 PPQ), the module ran far too fast after power-up, because the saved divisor was only applied after the next change in the Conf menu. It is now applied as soon as the preset loads.
+- Settings saved with 1.0 and 1.1 are kept.
 
 ### New in 1.1
 - **Clock stop resets the counter:** when the clock stops, the beat counter goes back to 1:1:1, and the next clock is the downbeat. The timeout is four times the last pulse interval, at least 2 s.
@@ -114,9 +118,9 @@ The editor shows the live curve, with a dot that follows the output.
 
 ## Flashing
 1. Install the [Teensy Loader](https://www.pjrc.com/teensy/loader.html).
-2. Open `utile_temps_padbangers1.1.hex` in the Teensy Loader.
+2. Open `utile_temps_padbangers1.2.hex` in the Teensy Loader.
 3. Connect the Teensy by USB and press its program button.
-4. The splash screen should now show **padbangers 1.1**.
+4. The splash screen should now show **padbangers 1.2**.
 
 ⚠️ Do not power the module from USB and the Eurorack bus at the same time, unless the Teensy's VUSB/VIN trace is cut.
 

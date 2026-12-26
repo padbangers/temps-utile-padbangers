@@ -25,3 +25,10 @@ Same setup as the outputs page; draws the tempo page (title bar, channel squares
 
     c++ -std=gnu++17 -Dtypeof=__typeof__ -I stub -I ../../soft/t_u_REV -include stub/Arduino.h preview_tempo.cpp weegfx.o -o preview_tempo
     ./preview_tempo out.ppm && sips -s format png out.ppm --out out.png
+
+## Noise editor
+
+Same setup as the outputs page:
+
+    c++ -std=gnu++17 -Dtypeof=__typeof__ -I stub -I ../../soft/t_u_REV -include stub/Arduino.h preview_noise_editor.cpp weegfx.o -o preview_noise_editor
+    ./preview_noise_editor out.ppm && sips -s format png out.ppm --out out.png

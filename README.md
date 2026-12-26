@@ -1,12 +1,16 @@
-# Temps Utile — Padbangers Edition 1.3
+# Temps Utile — Padbangers Edition 1.4
 
 A modified firmware for the [Temps Utile](https://github.com/mxmxmx/temps_utile-) 6x clock generator (Teensy 3.2).
-It adds a big bar/beat counter with a selectable time signature, an outputs overview, an LFO and an envelope on the DAC output (channel 4), and O_C-style full-screen editors.
+It adds a big bar/beat counter with a selectable time signature, an outputs overview, an LFO, an envelope and a noise voice on the DAC output (channel 4), and O_C-style full-screen editors.
 Everything the original firmware does is still there.
 
-**Download:** [`utile_temps_padbangers1.3.hex`](https://github.com/padbangers/temps-utile-padbangers/releases/latest) (see *Releases*)
+**Download:** [`utile_temps_padbangers1.4.hex`](https://github.com/padbangers/temps-utile-padbangers/releases/latest) (see *Releases*)
 
 **Beat Counter manual:** [English](docs/manual/Padbangers-Beat-Counter-1.0-Manual-EN.pdf) · [Deutsch](docs/manual/Padbangers-Beat-Counter-1.0-Handbuch.pdf). It covers this firmware and the matching [BeatCount applet for O.R.N.8](https://github.com/padbangers/O_C-Phazerville/tree/octopus).
+
+### New in 1.4
+- **Noise on channel 4** (DAC mode `NOISE`): white, pink, brown, blue, crackle and metal noise with a built-in AR envelope, so your clock patterns can play hats and snares without an external VCA. See [Noise](#noise-channel-4-dac-mode-noise).
+- Settings saved with 1.0 to 1.3 are kept.
 
 ### New in 1.3
 - **Beat circles:** the counter screen shows one circle per beat of the bar in a column next to the phrase boxes, as in the BeatCount applet. The current beat is filled and flashes a bit bigger as it starts, beat 1 carries a dot. In 4/4 there is one circle next to each phrase box.
@@ -33,6 +37,8 @@ Everything the original firmware does is still there.
 | ![Beat counter, animated](docs/images/beatcounter.gif) | ![Outputs](docs/images/outputs.png) |
 | **Envelope editor** | **LFO editor** |
 | ![Envelope editor](docs/images/envelope_editor.png) | ![LFO editor](docs/images/lfo_editor.png) |
+| **Noise editor** | |
+| ![Noise editor](docs/images/noise_editor.png) | |
 
 *These screenshots are pixel-accurate emulations: they are rendered with the firmware's own graphics code on a desktop (see [`tools/screensaver_preview`](tools/screensaver_preview)).*
 
@@ -68,7 +74,7 @@ The outputs page has one cell per channel, and each cell shows what that channel
 | logic | the operator |
 | DAC: LFO, random, binary, Turing, logistic | a bipolar or unipolar level bar |
 | DAC: sequencer | a pitch lane |
-| DAC: envelope | the curve, with a dot that follows the output |
+| DAC: envelope, noise | the envelope curve, with a dot that follows the output |
 
 ### Tempo page
 - Press **UP** once to open the tempo page (the clock overview). Below the channel activity squares it shows the beat counter as a text line, the **beat circles** left of it and the **phrase boxes** right of it.
@@ -110,8 +116,30 @@ The outputs page has one cell per channel, and each cell shows what that channel
   - level
   - offset
 
+### Noise (channel 4, DAC mode `NOISE`)
+Noise through a built-in **AR envelope**.
+
+| `noise type` | Sound |
+|---|---|
+| `white` | bright, neutral |
+| `pink` | warmer, balanced |
+| `brown` | dark rumble |
+| `blue` | thin, sharp |
+| `crackle` | sparse random clicks |
+| `metal` | short looping digital noise with a pitched, metallic tone |
+
+- **Gate source:** TR1, TR2 or the outputs of channels 1, 2, 3, 5 or 6, as for the envelope. Set it to `on` for continuous noise.
+- **Short triggers** always get the full attack, so every hit is equally loud whatever the pulse width. A long gate holds the noise at full level.
+- **Attack, release and gate are shared** with the `ENV` mode: change them in one mode and they change in the other. If you leave the gate `on` and switch to `ENV`, the envelope stays open until you pick another gate.
+- CV-modulatable:
+  - attack
+  - release
+  - level
+  - offset
+- The output runs at 16.7 kHz, so the sound reaches up to about 8 kHz: more lo-fi than hi-fi.
+
 ### Full-screen editors (O_C style)
-In the channel 4 menu, choose `edit envelope -->` or `edit LFO -->` and press the right encoder to open the editor.
+In the channel 4 menu, choose `edit envelope -->`, `edit LFO -->` or `edit noise -->` and press the right encoder to open the editor.
 1. Turn the right encoder to move the cursor.
 2. Push it to start editing. The footer turns inverted.
 3. Turn it to change the value.
@@ -130,9 +158,9 @@ The editor shows the live curve, with a dot that follows the output.
 
 ## Flashing
 1. Install the [Teensy Loader](https://www.pjrc.com/teensy/loader.html).
-2. Open `utile_temps_padbangers1.3.hex` in the Teensy Loader.
+2. Open `utile_temps_padbangers1.4.hex` in the Teensy Loader.
 3. Connect the Teensy by USB and press its program button.
-4. The splash screen should now show **padbangers 1.3**.
+4. The splash screen should now show **padbangers 1.4**.
 
 ⚠️ Do not power the module from USB and the Eurorack bus at the same time, unless the Teensy's VUSB/VIN trace is cut.
 

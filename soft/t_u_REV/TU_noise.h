@@ -151,6 +151,15 @@ inline void StepAr(ArState &s, bool gate, uint32_t k_attack, uint32_t k_release)
   }
 }
 
+// CV input used as a gate (ADC counts, 500 = ~1.2 V); the hysteresis keeps
+// slow or noisy signals from triggering twice
+static constexpr int32_t kCvGateOpen = 500;
+static constexpr int32_t kCvGateClose = 250;
+
+inline bool CvGate(int32_t value, bool was_open) {
+  return was_open ? value >= kCvGateClose : value > kCvGateOpen;
+}
+
 } // namespace noise
 } // namespace TU
 

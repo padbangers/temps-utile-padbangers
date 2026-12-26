@@ -145,6 +145,22 @@ int main() {
     Check(s.level == kOne, "ar_open_gate_idle", "level", (double)s.level / kOne);
   }
 
+  {
+    // CV as gate: opens above 500 (~1.2 V), closes below 250, one gate per slow noisy ramp
+    Check(!CvGate(500, false) && CvGate(501, false), "cv_gate", "opens", 501);
+    Check(CvGate(250, true) && !CvGate(249, true), "cv_gate", "closes", 249);
+    Check(!CvGate(-2000, false) && !CvGate(-2000, true), "cv_gate", "negative", -2000);
+    bool open = false;
+    int gates = 0;
+    for (int i = 0; i < 4000; ++i) {
+      int ramp = i < 2000 ? i : 4000 - i;
+      bool now = CvGate(ramp + ((i & 1) ? 60 : -60), open);
+      if (now && !open) ++gates;
+      open = now;
+    }
+    Check(gates == 1 && !open, "cv_gate", "ramp", gates);
+  }
+
   printf("%s (%d failed)\n", failures ? "FAILED" : "ALL PASSED", failures);
   return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

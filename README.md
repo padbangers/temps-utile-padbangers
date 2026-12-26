@@ -10,6 +10,7 @@ Everything the original firmware does is still there.
 
 ### New in 1.4
 - **Noise on channel 4** (DAC mode `NOISE`): white, pink, brown, blue, crackle and metal noise with a built-in AR envelope, so your clock patterns can play hats and snares without an external VCA. See [Noise](#noise-channel-4-dac-mode-noise).
+- **CV1 to CV4 as gate source** for the envelope and the noise.
 - Settings saved with 1.0 to 1.3 are kept.
 
 ### New in 1.3
@@ -108,6 +109,7 @@ The outputs page has one cell per channel, and each cell shows what that channel
 - **Gate source:**
   - TR1 or TR2
   - the outputs of channels 1, 2, 3, 5 or 6, so a channel's pattern can drive the envelope
+  - CV1 to CV4: opens above about 1.2 V, closes below about 0.6 V. The CV inputs are smoothed, so they react slightly later than TR1 and TR2 and can miss triggers shorter than about 1 ms.
 - CV-modulatable:
   - attack
   - decay
@@ -128,7 +130,7 @@ Noise through a built-in **AR envelope**.
 | `crackle` | sparse random clicks |
 | `metal` | short looping digital noise with a pitched, metallic tone |
 
-- **Gate source:** TR1, TR2 or the outputs of channels 1, 2, 3, 5 or 6, as for the envelope. Set it to `on` for continuous noise.
+- **Gate source:** TR1, TR2, the outputs of channels 1, 2, 3, 5 or 6, or CV1 to CV4, as for the envelope. Set it to `on` for continuous noise.
 - **Short triggers** always get the full attack, so every hit is equally loud whatever the pulse width. A long gate holds the noise at full level.
 - **Attack, release and gate are shared** with the `ENV` mode: change them in one mode and they change in the other. If you leave the gate `on` and switch to `ENV`, the envelope sees a gate that never closes, so pick another gate there.
 - CV-modulatable:

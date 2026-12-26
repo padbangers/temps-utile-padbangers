@@ -332,6 +332,10 @@ enum ENV_GATE_SOURCES {
   ENV_GATE_CH3,
   ENV_GATE_CH5,
   ENV_GATE_CH6,
+  ENV_GATE_CV1,
+  ENV_GATE_CV2,
+  ENV_GATE_CV3,
+  ENV_GATE_CV4,
   ENV_GATE_ON, // always open (offered in noise mode only)
   ENV_GATE_LAST
 };
@@ -507,7 +511,7 @@ public:
   uint8_t env_sustain() const { return values_[CHANNEL_SETTING_ENV_SUSTAIN]; }
   uint8_t env_release() const { return values_[CHANNEL_SETTING_ENV_RELEASE]; }
   // the "on" gate only makes sense for noise
-  int env_gate_max() const { return dac_mode() == DACMODE::NOISE ? ENV_GATE_ON : ENV_GATE_CH6; }
+  int env_gate_max() const { return dac_mode() == DACMODE::NOISE ? ENV_GATE_ON : ENV_GATE_CV4; }
   // noise always uses the AR shape
   uint8_t env_shape() const { return dac_mode() == DACMODE::NOISE ? static_cast<uint8_t>(ENV_AR) : env_type(); }
   uint8_t noise_type() const { return values_[CHANNEL_SETTING_NOISE_TYPE]; }
@@ -1812,6 +1816,11 @@ public:
       case ENV_GATE_CH3: return TU::OUTPUTS::value(CLOCK_CHANNEL_3) > 0;
       case ENV_GATE_CH5: return TU::OUTPUTS::value(CLOCK_CHANNEL_5) > 0;
       case ENV_GATE_CH6: return TU::OUTPUTS::value(CLOCK_CHANNEL_6) > 0;
+      case ENV_GATE_CV1:
+      case ENV_GATE_CV2:
+      case ENV_GATE_CV3:
+      case ENV_GATE_CV4:
+        return TU::noise::CvGate(TU::ADC::value(static_cast<ADC_CHANNEL>(env_gate() - ENV_GATE_CV1)), env_gate_prev_);
       case ENV_GATE_ON: return true;
       default: return false;
     }
@@ -2995,7 +3004,7 @@ const char* const env_type_names[ENV_TYPE_LAST] = {
 };
 
 const char* const env_gate_names[ENV_GATE_LAST] = {
-  "TR1", "TR2", "ch1", "ch2", "ch3", "ch5", "ch6", "on"
+  "TR1", "TR2", "ch1", "ch2", "ch3", "ch5", "ch6", "CV1", "CV2", "CV3", "CV4", "on"
 };
 
 const char* const noise_type_names[TU::noise::TYPE_LAST] = {

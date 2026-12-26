@@ -3110,7 +3110,7 @@ SETTINGS_DECLARE(Clock_channel, CHANNEL_SETTING_LAST) {
   { TU::noise::WHITE, 0, TU::noise::TYPE_LAST - 1, "noise type", noise_type_names, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) },
   { 0, 0, 0, "edit envelope    -->", NULL, settings::STORAGE_TYPE_NOP }, // opens the envelope editor
   { 0, 0, 0, "edit LFO         -->", NULL, settings::STORAGE_TYPE_NOP }, // opens the LFO editor
-  { 0, 0, 0, "edit noise       -->", NULL, settings::STORAGE_TYPE_NOP }, // opens the noise editor
+  { 0, 0, 0, "edit noise env   -->", NULL, settings::STORAGE_TYPE_NOP }, // opens the noise editor
   { 0, 0, 0, "---------------------", NULL, settings::STORAGE_TYPE_NOP }, // SEPARATOR
   { 0, 0, 0, "  ", NULL, settings::STORAGE_TYPE_NOP }, // DUMMY empty
   { 0, 0, 0, "  ", NULL, settings::STORAGE_TYPE_NOP }  // screensaver

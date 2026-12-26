@@ -143,7 +143,7 @@ Noise through a built-in **AR envelope**.
 - The output runs at 16.7 kHz, so the sound reaches up to about 8 kHz: more lo-fi than hi-fi.
 
 ### Full-screen editors (O_C style)
-In the channel 4 menu, choose `edit envelope -->`, `edit LFO -->` or `edit noise -->` and press the right encoder to open the editor.
+In the channel 4 menu, choose `edit envelope -->`, `edit LFO -->` or `edit noise env -->` and press the right encoder to open the editor.
 1. Turn the right encoder to move the cursor.
 2. Push it to start editing. The footer turns inverted.
 3. Turn it to change the value.

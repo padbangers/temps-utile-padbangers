@@ -2481,65 +2481,49 @@ public:
   }
 
   // menu lists for LFO / envelope / noise (channel 4, DAC mode)
+  // Both pages have the same rows, so the cursor stays on its setting when the
+  // page changes; settings without a CV source are shown as they are.
+  // (checked by tools/noise_test/menu_layout.py)
   ChannelSetting *modulation_settings(ChannelSetting *settings) const {
 
-    bool lfo = dac_mode() == DACMODE::LFO;
     bool cv_page = menu_page_ == CV_SOURCES;
     uint8_t type = env_type();
 
     *settings++ = CHANNEL_SETTING_MODE;
     *settings++ = cv_page ? CHANNEL_SETTING_DAC_MODE_CV_SOURCE : CHANNEL_SETTING_DAC_MODE;
 
-    if (lfo) {
-      if (!cv_page) {
-        *settings++ = CHANNEL_SETTING_LFO_EDITOR;
-        *settings++ = CHANNEL_SETTING_LFO_SHAPE;
-        *settings++ = CHANNEL_SETTING_LFO_SYNC;
-      }
+    if (dac_mode() == DACMODE::LFO) {
+      *settings++ = CHANNEL_SETTING_LFO_EDITOR;
+      *settings++ = cv_page ? CHANNEL_SETTING_LFO_SHAPE_CV_SOURCE : CHANNEL_SETTING_LFO_SHAPE;
+      *settings++ = CHANNEL_SETTING_LFO_SYNC;
       if (lfo_sync() == LFO_FREE)
         *settings++ = cv_page ? CHANNEL_SETTING_LFO_RATE_CV_SOURCE : CHANNEL_SETTING_LFO_RATE;
       else
         *settings++ = cv_page ? CHANNEL_SETTING_MULT_CV_SOURCE : CHANNEL_SETTING_MULT;
-      if (cv_page)
-        *settings++ = CHANNEL_SETTING_LFO_SHAPE_CV_SOURCE;
       *settings++ = cv_page ? CHANNEL_SETTING_SWING_CV_SOURCE : CHANNEL_SETTING_SWING;
       *settings++ = cv_page ? CHANNEL_SETTING_DAC_RANGE_CV_SOURCE : CHANNEL_SETTING_DAC_RANGE;
-      if (!cv_page)
-        *settings++ = CHANNEL_SETTING_LFO_POLARITY;
+      *settings++ = CHANNEL_SETTING_LFO_POLARITY;
       *settings++ = cv_page ? CHANNEL_SETTING_DAC_OFFSET_CV_SOURCE : CHANNEL_SETTING_DAC_OFFSET;
-      if (!cv_page) {
-        if (lfo_sync() == LFO_CLOCKED)
-          *settings++ = CHANNEL_SETTING_CLOCK;
-        *settings++ = CHANNEL_SETTING_RESET;
-      }
+      if (lfo_sync() == LFO_CLOCKED)
+        *settings++ = CHANNEL_SETTING_CLOCK;
+      *settings++ = CHANNEL_SETTING_RESET;
+      return settings;
     }
-    else if (dac_mode() == DACMODE::NOISE) {
-      if (!cv_page) {
-        *settings++ = CHANNEL_SETTING_NOISE_EDITOR;
-        *settings++ = CHANNEL_SETTING_NOISE_TYPE;
-        *settings++ = CHANNEL_SETTING_ENV_GATE;
-      }
-      *settings++ = cv_page ? CHANNEL_SETTING_ENV_ATTACK_CV_SOURCE : CHANNEL_SETTING_ENV_ATTACK;
+
+    // envelope; noise is always AR and has the noise type in place of the envelope type
+    const bool noise = dac_mode() == DACMODE::NOISE;
+    *settings++ = noise ? CHANNEL_SETTING_NOISE_EDITOR : CHANNEL_SETTING_ENV_EDITOR;
+    *settings++ = noise ? CHANNEL_SETTING_NOISE_TYPE : CHANNEL_SETTING_ENV_TYPE;
+    *settings++ = CHANNEL_SETTING_ENV_GATE;
+    *settings++ = cv_page ? CHANNEL_SETTING_ENV_ATTACK_CV_SOURCE : CHANNEL_SETTING_ENV_ATTACK;
+    if (!noise && type != ENV_AR)
+      *settings++ = cv_page ? CHANNEL_SETTING_ENV_DECAY_CV_SOURCE : CHANNEL_SETTING_ENV_DECAY;
+    if (!noise && type == ENV_ADSR)
+      *settings++ = cv_page ? CHANNEL_SETTING_ENV_SUSTAIN_CV_SOURCE : CHANNEL_SETTING_ENV_SUSTAIN;
+    if (noise || type != ENV_AD)
       *settings++ = cv_page ? CHANNEL_SETTING_ENV_RELEASE_CV_SOURCE : CHANNEL_SETTING_ENV_RELEASE;
-      *settings++ = cv_page ? CHANNEL_SETTING_DAC_RANGE_CV_SOURCE : CHANNEL_SETTING_DAC_RANGE;
-      *settings++ = cv_page ? CHANNEL_SETTING_DAC_OFFSET_CV_SOURCE : CHANNEL_SETTING_DAC_OFFSET;
-    }
-    else {
-      if (!cv_page) {
-        *settings++ = CHANNEL_SETTING_ENV_EDITOR;
-        *settings++ = CHANNEL_SETTING_ENV_TYPE;
-        *settings++ = CHANNEL_SETTING_ENV_GATE;
-      }
-      *settings++ = cv_page ? CHANNEL_SETTING_ENV_ATTACK_CV_SOURCE : CHANNEL_SETTING_ENV_ATTACK;
-      if (type != ENV_AR)
-        *settings++ = cv_page ? CHANNEL_SETTING_ENV_DECAY_CV_SOURCE : CHANNEL_SETTING_ENV_DECAY;
-      if (type == ENV_ADSR)
-        *settings++ = cv_page ? CHANNEL_SETTING_ENV_SUSTAIN_CV_SOURCE : CHANNEL_SETTING_ENV_SUSTAIN;
-      if (type != ENV_AD)
-        *settings++ = cv_page ? CHANNEL_SETTING_ENV_RELEASE_CV_SOURCE : CHANNEL_SETTING_ENV_RELEASE;
-      *settings++ = cv_page ? CHANNEL_SETTING_DAC_RANGE_CV_SOURCE : CHANNEL_SETTING_DAC_RANGE;
-      *settings++ = cv_page ? CHANNEL_SETTING_DAC_OFFSET_CV_SOURCE : CHANNEL_SETTING_DAC_OFFSET;
-    }
+    *settings++ = cv_page ? CHANNEL_SETTING_DAC_RANGE_CV_SOURCE : CHANNEL_SETTING_DAC_RANGE;
+    *settings++ = cv_page ? CHANNEL_SETTING_DAC_OFFSET_CV_SOURCE : CHANNEL_SETTING_DAC_OFFSET;
     return settings;
   }
 
@@ -2561,6 +2545,9 @@ public:
 
     if (menu_page_ == CV_SOURCES) {
 
+      // same row in every DAC mode, so the cursor stays on it while turning through the modes
+      if (mode == CLOCKMODE::DAC)
+        *settings++ = CHANNEL_SETTING_DAC_MODE_CV_SOURCE;
       *settings++ = CHANNEL_SETTING_MULT_CV_SOURCE;
       *settings++ = CHANNEL_SETTING_SWING_CV_SOURCE;
       
@@ -2600,7 +2587,6 @@ public:
           *settings++ = CHANNEL_SETTING_BURST_DAMP_CV_SOURCE;
           break;
         case CLOCKMODE::DAC:
-          *settings++ = CHANNEL_SETTING_DAC_MODE_CV_SOURCE;
           *settings++ = CHANNEL_SETTING_DAC_OFFSET_CV_SOURCE;
 
           if (dac_mode() != DACMODE::SEQ_CV)
@@ -2647,6 +2633,8 @@ public:
 
     else if (menu_page_ == PARAMETERS) {
 
+      if (mode == CLOCKMODE::DAC)
+        *settings++ = CHANNEL_SETTING_DAC_MODE;
       *settings++ = CHANNEL_SETTING_MULT;
       *settings++ = CHANNEL_SETTING_SWING;
       
@@ -2702,7 +2690,6 @@ public:
           *settings++ = CHANNEL_SETTING_BURST_DAMP;
           break;
         case CLOCKMODE::DAC:
-          *settings++ = CHANNEL_SETTING_DAC_MODE;
           *settings++ = CHANNEL_SETTING_DAC_OFFSET;
 
           if (dac_mode() != DACMODE::SEQ_CV)

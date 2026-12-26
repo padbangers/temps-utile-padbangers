@@ -252,6 +252,7 @@ enum ChannelSetting {
   CHANNEL_SETTING_NOISE_TYPE,
   CHANNEL_SETTING_ENV_EDITOR,
   CHANNEL_SETTING_LFO_EDITOR,
+  CHANNEL_SETTING_NOISE_EDITOR,
   CHANNEL_SETTING_SEPARATOR,
   CHANNEL_SETTING_DUMMY_EMPTY,
   CHANNEL_SETTING_SCREENSAVER,
@@ -505,6 +506,10 @@ public:
   uint8_t env_decay() const { return values_[CHANNEL_SETTING_ENV_DECAY]; }
   uint8_t env_sustain() const { return values_[CHANNEL_SETTING_ENV_SUSTAIN]; }
   uint8_t env_release() const { return values_[CHANNEL_SETTING_ENV_RELEASE]; }
+  // the "on" gate only makes sense for noise
+  int env_gate_max() const { return dac_mode() == DACMODE::NOISE ? ENV_GATE_ON : ENV_GATE_CH6; }
+  // noise always uses the AR shape
+  uint8_t env_shape() const { return dac_mode() == DACMODE::NOISE ? static_cast<uint8_t>(ENV_AR) : env_type(); }
   uint8_t noise_type() const { return values_[CHANNEL_SETTING_NOISE_TYPE]; }
 
   // parameter + mapped CV (0 = no CV), constrained to [min, max]
@@ -2466,7 +2471,7 @@ public:
     return enabled_settings_[index];
   }
 
-  // menu lists for LFO / envelope (channel 4, DAC mode)
+  // menu lists for LFO / envelope / noise (channel 4, DAC mode)
   ChannelSetting *modulation_settings(ChannelSetting *settings) const {
 
     bool lfo = dac_mode() == DACMODE::LFO;
@@ -2498,6 +2503,17 @@ public:
           *settings++ = CHANNEL_SETTING_CLOCK;
         *settings++ = CHANNEL_SETTING_RESET;
       }
+    }
+    else if (dac_mode() == DACMODE::NOISE) {
+      if (!cv_page) {
+        *settings++ = CHANNEL_SETTING_NOISE_EDITOR;
+        *settings++ = CHANNEL_SETTING_NOISE_TYPE;
+        *settings++ = CHANNEL_SETTING_ENV_GATE;
+      }
+      *settings++ = cv_page ? CHANNEL_SETTING_ENV_ATTACK_CV_SOURCE : CHANNEL_SETTING_ENV_ATTACK;
+      *settings++ = cv_page ? CHANNEL_SETTING_ENV_RELEASE_CV_SOURCE : CHANNEL_SETTING_ENV_RELEASE;
+      *settings++ = cv_page ? CHANNEL_SETTING_DAC_RANGE_CV_SOURCE : CHANNEL_SETTING_DAC_RANGE;
+      *settings++ = cv_page ? CHANNEL_SETTING_DAC_OFFSET_CV_SOURCE : CHANNEL_SETTING_DAC_OFFSET;
     }
     else {
       if (!cv_page) {
@@ -2763,7 +2779,7 @@ public:
     using namespace TU::outputs_display;
     static const uint8_t kStages[] = { STAGE_IDLE, STAGE_ATTACK, STAGE_DECAY, STAGE_SUSTAIN, STAGE_RELEASE };
     v.kind = VIEW_ENV;
-    v.env_shape = env_type();
+    v.env_shape = env_shape();
     v.env_stage = kStages[env_stage_];
     v.env_level = env_level_ >> 15;
     v.attack = with_cv(env_attack(), CHANNEL_SETTING_ENV_ATTACK_CV_SOURCE, 4, 0, 255);
@@ -2796,8 +2812,9 @@ public:
     CLOCKMODE mode = get_mode();
     if (is_dac_channel() && mode == CLOCKMODE::DAC) {
       DACMODE dac = effective_dac_mode();
-      if (dac == DACMODE::ENV) {
+      if (dac == DACMODE::ENV || dac == DACMODE::NOISE) {
         FillEnvelopeView(v);
+        v.env_shape = dac == DACMODE::NOISE ? static_cast<uint8_t>(ENV_AR) : env_type(); // the mode may come from CV
       }
       else if (dac == DACMODE::SEQ_CV) {
         v.kind = VIEW_CV_SEQ;
@@ -3097,6 +3114,7 @@ SETTINGS_DECLARE(Clock_channel, CHANNEL_SETTING_LAST) {
   { TU::noise::WHITE, 0, TU::noise::TYPE_LAST - 1, "noise type", noise_type_names, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) },
   { 0, 0, 0, "edit envelope    -->", NULL, settings::STORAGE_TYPE_NOP }, // opens the envelope editor
   { 0, 0, 0, "edit LFO         -->", NULL, settings::STORAGE_TYPE_NOP }, // opens the LFO editor
+  { 0, 0, 0, "edit noise       -->", NULL, settings::STORAGE_TYPE_NOP }, // opens the noise editor
   { 0, 0, 0, "---------------------", NULL, settings::STORAGE_TYPE_NOP }, // SEPARATOR
   { 0, 0, 0, "  ", NULL, settings::STORAGE_TYPE_NOP }, // DUMMY empty
   { 0, 0, 0, "  ", NULL, settings::STORAGE_TYPE_NOP }  // screensaver
@@ -3126,16 +3144,17 @@ public:
   TU::PatternEditor<Clock_channel> pattern_editor;
 };
 
-// LFO / envelope editors (channel 4): cursor over the graph, push right encoder to edit
+// LFO / envelope / noise editors (channel 4): cursor over the graph, push right encoder to edit
 struct ModEditorState {
   bool active;
   bool editing;
   bool lfo;      // which editor
+  bool noise;    // envelope editor, with the noise type instead of the envelope type
   int env_item;  // cursor positions, kept per editor
   int lfo_item;
 };
 
-ModEditorState mod_editor = { false, false, false, TU::envelope_editor::ITEM_ATTACK, TU::lfo_editor::ITEM_SHAPE };
+ModEditorState mod_editor = { false, false, false, false, TU::envelope_editor::ITEM_ATTACK, TU::lfo_editor::ITEM_SHAPE };
 
 // (int, not ChannelSetting: the .ino prototype generator puts prototypes above the enum)
 static int mod_editor_setting() {
@@ -3148,6 +3167,8 @@ static int mod_editor_setting() {
     CHANNEL_SETTING_SWING, CHANNEL_SETTING_DAC_RANGE, CHANNEL_SETTING_LFO_POLARITY, CHANNEL_SETTING_DAC_OFFSET,
     CHANNEL_SETTING_CLOCK, CHANNEL_SETTING_RESET
   };
+  if (mod_editor.noise && mod_editor.env_item == TU::envelope_editor::ITEM_TYPE)
+    return CHANNEL_SETTING_NOISE_TYPE;
   return mod_editor.lfo ? kLfoSettings[mod_editor.lfo_item] : kEnvSettings[mod_editor.env_item];
 }
 
@@ -3156,12 +3177,13 @@ Clock_channel clock_channel[NUM_CHANNELS];
 
 /* ---------- LFO / envelope editors: controls ---------- */
 
-static void mod_editor_open(bool lfo) {
+static void mod_editor_open(bool lfo, bool noise) {
   Clock_channel &channel = clock_channel[CLOCK_CHANNEL_4];
   mod_editor.active = true;
   mod_editor.editing = false;
   mod_editor.lfo = lfo;
-  if (!TU::envelope_editor::ItemAvailable(mod_editor.env_item, channel.env_type()))
+  mod_editor.noise = noise;
+  if (!TU::envelope_editor::ItemAvailable(mod_editor.env_item, channel.env_shape()))
     mod_editor.env_item = TU::envelope_editor::ITEM_ATTACK;
   if (!TU::lfo_editor::ItemAvailable(mod_editor.lfo_item, channel.lfo_sync() == LFO_CLOCKED))
     mod_editor.lfo_item = TU::lfo_editor::ITEM_SHAPE;
@@ -3186,7 +3208,8 @@ static void mod_editor_encoder(const UI::Event &event) {
 
   if (TU::CONTROL_ENCODER_R == event.control && mod_editor.editing) {
     ChannelSetting setting = static_cast<ChannelSetting>(mod_editor_setting());
-    if (channel.change_value(setting, event.value) &&
+    const int max = setting == CHANNEL_SETTING_ENV_GATE ? channel.env_gate_max() : Clock_channel::value_attr(setting).max_;
+    if (channel.change_value_max(setting, event.value, max) &&
         (setting == CHANNEL_SETTING_ENV_TYPE || setting == CHANNEL_SETTING_LFO_SYNC)) {
       // menu list depends on these
       channel.update_enabled_settings();
@@ -3200,7 +3223,7 @@ static void mod_editor_encoder(const UI::Event &event) {
     if (mod_editor.lfo)
       mod_editor.lfo_item = TU::lfo_editor::MoveCursor(mod_editor.lfo_item, event.value, channel.lfo_sync() == LFO_CLOCKED);
     else
-      mod_editor.env_item = TU::envelope_editor::MoveCursor(mod_editor.env_item, event.value, channel.env_type());
+      mod_editor.env_item = TU::envelope_editor::MoveCursor(mod_editor.env_item, event.value, channel.env_shape());
   }
 }
 
@@ -3574,7 +3597,9 @@ void CLOCKS_handleEncoderEvent(const UI::Event &event) {
       if (CHANNEL_SETTING_MASK1 != setting || CHANNEL_SETTING_MASK2 != setting || CHANNEL_SETTING_MASK3 != setting || CHANNEL_SETTING_MASK4 != setting || CHANNEL_SETTING_MASK_CV != setting) {
 
         bool changed;
-        if (CHANNEL_SETTING_MODE != setting) {
+        if (CHANNEL_SETTING_ENV_GATE == setting) {
+          changed = selected.change_value_max(setting, event.value, selected.env_gate_max());
+        } else if (CHANNEL_SETTING_MODE != setting) {
           changed = selected.change_value(setting, event.value);
         } else {
           changed = selected.change_value_max(
@@ -3767,10 +3792,13 @@ void CLOCKS_rightButton() {
     }
      break;
     case CHANNEL_SETTING_ENV_EDITOR:
-      mod_editor_open(false);
+      mod_editor_open(false, false);
       break;
     case CHANNEL_SETTING_LFO_EDITOR:
-      mod_editor_open(true);
+      mod_editor_open(true, false);
+      break;
+    case CHANNEL_SETTING_NOISE_EDITOR:
+      mod_editor_open(false, true);
       break;
     case CHANNEL_SETTING_SEPARATOR:
     case CHANNEL_SETTING_DUMMY_EMPTY:
@@ -3892,8 +3920,9 @@ static void CLOCKS_draw_mod_editor() {
       "type", "attack", "decay", "sustain", "release", "gate"
     };
     const int item = mod_editor.env_item;
+    const char *const *type_names = mod_editor.noise ? noise_type_names : env_type_names;
     if (item == TU::envelope_editor::ITEM_TYPE)
-      snprintf(value_str, sizeof(value_str), "%s", env_type_names[value]);
+      snprintf(value_str, sizeof(value_str), "%s", type_names[value]);
     else if (item == TU::envelope_editor::ITEM_GATE)
       snprintf(value_str, sizeof(value_str), "%s", env_gate_names[value]);
     else
@@ -3901,7 +3930,7 @@ static void CLOCKS_draw_mod_editor() {
 
     channel.FillEnvelopeView(view);
     TU::envelope_editor::Texts texts = {
-      env_type_names[channel.env_type()], env_gate_names[channel.env_gate()], kItemNames[item], value_str
+      type_names[mod_editor.noise ? channel.noise_type() : channel.env_type()], env_gate_names[channel.env_gate()], kItemNames[item], value_str
     };
     TU::envelope_editor::Draw(graphics, view, item, mod_editor.editing, texts);
     return;
@@ -4000,6 +4029,7 @@ void CLOCKS_menu() {
       case CHANNEL_SETTING_DUMMY_EMPTY:
       case CHANNEL_SETTING_ENV_EDITOR:
       case CHANNEL_SETTING_LFO_EDITOR:
+      case CHANNEL_SETTING_NOISE_EDITOR:
         list_item.DrawNoValue<false>(value, attr);
         break;
       case CHANNEL_SETTING_SCREENSAVER: {

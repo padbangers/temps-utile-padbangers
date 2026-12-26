@@ -130,12 +130,13 @@ Noise through a built-in **AR envelope**.
 
 - **Gate source:** TR1, TR2 or the outputs of channels 1, 2, 3, 5 or 6, as for the envelope. Set it to `on` for continuous noise.
 - **Short triggers** always get the full attack, so every hit is equally loud whatever the pulse width. A long gate holds the noise at full level.
-- **Attack, release and gate are shared** with the `ENV` mode: change them in one mode and they change in the other. If you leave the gate `on` and switch to `ENV`, the envelope stays open until you pick another gate.
+- **Attack, release and gate are shared** with the `ENV` mode: change them in one mode and they change in the other. If you leave the gate `on` and switch to `ENV`, the envelope sees a gate that never closes, so pick another gate there.
 - CV-modulatable:
   - attack
   - release
   - level
   - offset
+- If a CV controls the DAC mode, `NOISE` is now the highest mode, after `ENV`. A 1.3 patch that relied on `ENV` being the last one can now reach noise.
 - The output runs at 16.7 kHz, so the sound reaches up to about 8 kHz: more lo-fi than hi-fi.
 
 ### Full-screen editors (O_C style)

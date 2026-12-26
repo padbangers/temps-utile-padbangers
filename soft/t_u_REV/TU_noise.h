@@ -137,6 +137,8 @@ inline void StepAr(ArState &s, bool gate, uint32_t k_attack, uint32_t k_release)
       break;
     case IDLE:
       s.level = 0;
+      if (gate)
+        s.stage = ATTACK; // gate already open when the mode changed (e.g. ENV: AD had finished)
       break;
     default: // SUSTAIN; DECAY only if the mode changed while running
       if (gate) {

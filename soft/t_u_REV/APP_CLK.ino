@@ -4066,6 +4066,9 @@ void CLOCKS_menu() {
         list_item.DrawDefault(str, value, attr);
       }
       break;
+      case CHANNEL_SETTING_ENV_GATE:
+        list_item.DrawValueMax(value, attr, channel.env_gate_max());
+      break;
       case CHANNEL_SETTING_LFSR_TAP1:
       case CHANNEL_SETTING_LFSR_TAP2:
         list_item.DrawValueMax(value, attr, channel.get_turing_length());

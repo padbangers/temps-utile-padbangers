@@ -138,6 +138,13 @@ int main() {
     Check(s.level == 0 && s.stage == IDLE, "ar_idle", "level", s.level);
   }
 
+  {
+    // back from ENV mode (AD finished) with the gate still open
+    ArState s = { 0, IDLE, true };
+    for (int i = 0; i < 1000; ++i) StepAr(s, true, ka, kr);
+    Check(s.level == kOne, "ar_open_gate_idle", "level", (double)s.level / kOne);
+  }
+
   printf("%s (%d failed)\n", failures ? "FAILED" : "ALL PASSED", failures);
   return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

@@ -39,6 +39,7 @@
 #include "TU_outputs_display.h"
 #include "TU_envelope_editor.h"
 #include "TU_lfo_editor.h"
+#include "TU_noise.h"
 #include "TU_ui.h"
 #include <string.h>
 #include "TU_global_config.h"
@@ -247,6 +248,8 @@ enum ChannelSetting {
   CHANNEL_SETTING_ENV_DECAY_CV_SOURCE,
   CHANNEL_SETTING_ENV_SUSTAIN_CV_SOURCE,
   CHANNEL_SETTING_ENV_RELEASE_CV_SOURCE,
+  // must stay here: uses the spare nibble at the end of the channel 4 record, so 1.3 presets still load
+  CHANNEL_SETTING_NOISE_TYPE,
   CHANNEL_SETTING_ENV_EDITOR,
   CHANNEL_SETTING_LFO_EDITOR,
   CHANNEL_SETTING_SEPARATOR,
@@ -293,6 +296,7 @@ enum class DACMODE : int {
   SEQ_CV,
   LFO,
   ENV,
+  NOISE,
   LAST
 };
 
@@ -327,6 +331,7 @@ enum ENV_GATE_SOURCES {
   ENV_GATE_CH3,
   ENV_GATE_CH5,
   ENV_GATE_CH6,
+  ENV_GATE_ON, // always open (offered in noise mode only)
   ENV_GATE_LAST
 };
 
@@ -337,6 +342,14 @@ enum ENV_STATES {
   ENV_SUSTAIN_STAGE, // AR: hold full level while gate is high
   ENV_RELEASE_STAGE
 };
+
+static_assert(static_cast<int>(ENV_IDLE) == TU::noise::IDLE &&
+              static_cast<int>(ENV_ATTACK_STAGE) == TU::noise::ATTACK &&
+              static_cast<int>(ENV_DECAY_STAGE) == TU::noise::DECAY &&
+              static_cast<int>(ENV_SUSTAIN_STAGE) == TU::noise::SUSTAIN &&
+              static_cast<int>(ENV_RELEASE_STAGE) == TU::noise::RELEASE, "envelope stages don't match");
+
+static TU::noise::Generator noise_generator; // channel 4
 
 /* ---------- LFO / envelope lookup tables (filled once in CLOCKS_init) ---------- */
 
@@ -492,6 +505,7 @@ public:
   uint8_t env_decay() const { return values_[CHANNEL_SETTING_ENV_DECAY]; }
   uint8_t env_sustain() const { return values_[CHANNEL_SETTING_ENV_SUSTAIN]; }
   uint8_t env_release() const { return values_[CHANNEL_SETTING_ENV_RELEASE]; }
+  uint8_t noise_type() const { return values_[CHANNEL_SETTING_NOISE_TYPE]; }
 
   // parameter + mapped CV (0 = no CV), constrained to [min, max]
   int32_t with_cv(int32_t value, ChannelSetting cv_setting, int shift, int32_t min, int32_t max) const {
@@ -509,7 +523,7 @@ public:
   }
 
   bool is_modulation_mode() const {
-    return dac_mode() == DACMODE::LFO || dac_mode() == DACMODE::ENV;
+    return dac_mode() == DACMODE::LFO || dac_mode() == DACMODE::ENV || dac_mode() == DACMODE::NOISE;
   }
 
   uint8_t get_tap1() const {
@@ -1195,10 +1209,10 @@ public:
 
   inline void Update(uint32_t triggers, uint8_t mute) {
 
-    // LFO and envelope run continuously, not per clock tick:
+    // LFO, envelope and noise run continuously, not per clock tick:
     if (is_dac_channel() && get_mode() == CLOCKMODE::DAC) {
       DACMODE _dac_mode = effective_dac_mode();
-      if (_dac_mode == DACMODE::LFO || _dac_mode == DACMODE::ENV) {
+      if (_dac_mode == DACMODE::LFO || _dac_mode == DACMODE::ENV || _dac_mode == DACMODE::NOISE) {
         UpdateModulation(_dac_mode, triggers);
         return;
       }
@@ -1622,7 +1636,12 @@ public:
   inline void UpdateModulation(DACMODE dac_mode, uint32_t triggers) {
 
     // Q15: bipolar -32768..32767, unipolar 0..32767
-    int32_t _value = (dac_mode == DACMODE::LFO) ? process_lfo(triggers) : process_envelope();
+    int32_t _value;
+    switch (dac_mode) {
+      case DACMODE::LFO: _value = process_lfo(triggers); break;
+      case DACMODE::NOISE: _value = process_noise(); break;
+      default: _value = process_envelope(); break;
+    }
 
     int32_t _v_oct = TU::OUTPUTS::get_v_oct();
     int32_t _range = with_cv(dac_range(), CHANNEL_SETTING_DAC_RANGE_CV_SOURCE, 4, 1, 255);
@@ -1788,6 +1807,7 @@ public:
       case ENV_GATE_CH3: return TU::OUTPUTS::value(CLOCK_CHANNEL_3) > 0;
       case ENV_GATE_CH5: return TU::OUTPUTS::value(CLOCK_CHANNEL_5) > 0;
       case ENV_GATE_CH6: return TU::OUTPUTS::value(CLOCK_CHANNEL_6) > 0;
+      case ENV_GATE_ON: return true;
       default: return false;
     }
   }
@@ -1848,6 +1868,20 @@ public:
         break;
     }
     return env_level_ >> 15; // Q30 -> Q15
+  }
+
+  // noise through an AR envelope; shares gate, attack and release with the ENV mode
+  inline int32_t process_noise() {
+
+    TU::noise::ArState _env = { env_level_, static_cast<uint8_t>(env_stage_), env_gate_prev_ };
+    TU::noise::StepAr(_env, envelope_gate(),
+                      env_attack_lut[with_cv(env_attack(), CHANNEL_SETTING_ENV_ATTACK_CV_SOURCE, 4, 0, 255)],
+                      env_fall_lut[with_cv(env_release(), CHANNEL_SETTING_ENV_RELEASE_CV_SOURCE, 4, 0, 255)]);
+    env_level_ = _env.level;
+    env_stage_ = _env.stage;
+    env_gate_prev_ = _env.gate_prev;
+
+    return (noise_generator.Next(noise_type()) * (env_level_ >> 15)) >> 15;
   }
 
   /* details re: trigger processing happens (mostly) here: */
@@ -2308,6 +2342,7 @@ public:
             break;
           case DACMODE::LFO:
           case DACMODE::ENV:
+          case DACMODE::NOISE:
             _out = gpio_state_; // handled continuously in UpdateModulation()
             break;
           default:
@@ -2943,7 +2978,11 @@ const char* const env_type_names[ENV_TYPE_LAST] = {
 };
 
 const char* const env_gate_names[ENV_GATE_LAST] = {
-  "TR1", "TR2", "ch1", "ch2", "ch3", "ch5", "ch6"
+  "TR1", "TR2", "ch1", "ch2", "ch3", "ch5", "ch6", "on"
+};
+
+const char* const noise_type_names[TU::noise::TYPE_LAST] = {
+  "white", "pink", "brown", "blue", "crackle", "metal"
 };
 
 SETTINGS_DECLARE(Clock_channel, CHANNEL_SETTING_LAST) {
@@ -3055,6 +3094,7 @@ SETTINGS_DECLARE(Clock_channel, CHANNEL_SETTING_LAST) {
   { 0, 0, 4, "decay       ->", cv_sources, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) },
   { 0, 0, 4, "sustain     ->", cv_sources, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) },
   { 0, 0, 4, "release     ->", cv_sources, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) },
+  { TU::noise::WHITE, 0, TU::noise::TYPE_LAST - 1, "noise type", noise_type_names, settings::STORAGE_TYPE_U4, VALID_IF(CHANNEL_SETTING_MODE, CLOCKMODE::DAC) },
   { 0, 0, 0, "edit envelope    -->", NULL, settings::STORAGE_TYPE_NOP }, // opens the envelope editor
   { 0, 0, 0, "edit LFO         -->", NULL, settings::STORAGE_TYPE_NOP }, // opens the LFO editor
   { 0, 0, 0, "---------------------", NULL, settings::STORAGE_TYPE_NOP }, // SEPARATOR
@@ -3169,6 +3209,7 @@ void CLOCKS_init() {
   TU::Patterns::Init();
   TU::Patterns::Fill();
   Modulation_InitTables();
+  noise_generator.Init(0x1D872B41);
   beat_counter.Init();
 
   ext_frequency[CHANNEL_TRIGGER_TR1]  = 0xFFFFFFFF;
